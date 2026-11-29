@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 914" width="720" height="914" role="img" aria-label="EchoNet-Dynamic training and evaluation pipeline flowchart">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569" />
+    </marker>
+  </defs>
+
+  
+  <rect x="0.5" y="0.5" width="719" height="913" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+
+  
+  <g fill="none" stroke="#475569" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="360" y1="70.0" x2="360" y2="94.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="138.0" x2="360" y2="162.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="206.0" x2="360" y2="230.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="274.0" x2="360" y2="298.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="342.0" x2="360" y2="366.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="410.0" x2="360" y2="434.0" marker-end="url(#arrow)" />
+    <line x1="535" y1="546.0" x2="535" y2="570.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="682.0" x2="360" y2="706.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="750.0" x2="360" y2="774.0" marker-end="url(#arrow)" />
+    <line x1="360" y1="818.0" x2="360" y2="842.0" marker-end="url(#arrow)" />
+    <path d="M 360 478.0 L 360 491.0 L 185 491.0 L 185 536.0" marker-end="url(#arrow)" />
+    <path d="M 360 478.0 L 360 491.0 L 535 491.0 L 535 502.0" marker-end="url(#arrow)" />
+    <path d="M 185 580.0 L 185 627.0 L 360 627.0 L 360 638.0" marker-end="url(#arrow)" />
+    <path d="M 535 614.0 L 535 627.0 L 360 627.0 L 360 638.0" marker-end="url(#arrow)" />
+  </g>
+
+  
+  <g id="node-A">
+    <rect x="160.0" y="28.0" width="400" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="54.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">EchoNet-Dynamic videos and CSV annotations</text>
+  </g>
+  <g id="node-B">
+    <rect x="180.0" y="96.0" width="360" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="122.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Official train / validation / test splits</text>
+  </g>
+  <g id="node-C">
+    <rect x="160.0" y="164.0" width="400" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="190.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Reconstruct LV masks from tracing annotations</text>
+  </g>
+  <g id="node-D">
+    <rect x="160.0" y="232.0" width="400" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="258.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Select ED and ES frames by traced mask area</text>
+  </g>
+  <g id="node-E">
+    <rect x="200.0" y="300.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="326.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Two-channel ED / ES image pair</text>
+  </g>
+  <g id="node-F">
+    <rect x="200.0" y="368.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="394.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">U-Net: four output channels</text>
+  </g>
+  <g id="node-G">
+    <rect x="200.0" y="436.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="462.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">ED and ES LV probabilities</text>
+  </g>
+  <g id="node-H">
+    <rect x="45.0" y="538.0" width="280" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="185" y="564.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Cross-Entropy + soft Dice</text>
+  </g>
+  <g id="node-I">
+    <rect x="395.0" y="504.0" width="280" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="535" y="530.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Differentiable 20-disc Simpson EF</text>
+  </g>
+  <g id="node-J">
+    <rect x="395.0" y="572.0" width="280" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="535" y="598.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">EF MAE term</text>
+  </g>
+  <g id="node-K">
+    <rect x="200.0" y="640.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="666.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Combined training objective</text>
+  </g>
+  <g id="node-L">
+    <rect x="200.0" y="708.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="734.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Best validation checkpoint</text>
+  </g>
+  <g id="node-M">
+    <rect x="200.0" y="776.0" width="320" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="802.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Held-out test evaluation</text>
+  </g>
+  <g id="node-N">
+    <rect x="160.0" y="844.0" width="400" height="42" rx="8" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.5" />
+    <text x="360" y="870.0" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#0f172a">Segmentation and EF metrics, CSV, plots</text>
+  </g>
+</svg>
