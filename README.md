@@ -16,10 +16,9 @@ A project that uses a U-Net to segment the left-ventricular (LV) cavity in paire
 - [Run on Kaggle](#run-on-kaggle)
 - [Configuration](#configuration)
 - [Outputs](#outputs)
-- [Reference results from the original notebook](#reference-results-from-the-original-notebook)
+- [Reference results](#reference-results)
 - [Limitations and interpretation](#limitations-and-interpretation)
 - [References and acknowledgements](#references-and-acknowledgements)
-- [License](#license)
 
 ## Highlights
 
@@ -33,7 +32,7 @@ A project that uses a U-Net to segment the left-ventricular (LV) cavity in paire
 
 ## How it works
 
-
+![Echo-EF-Net Pipeline](assets/flowchart.svg)
 
 For each study, the preprocessing pipeline reads the annotated frames, reconstructs a binary LV cavity mask for each traced frame, and selects:
 
