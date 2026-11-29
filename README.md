@@ -62,10 +62,10 @@ The model loader first attempts to use [Milesial's Pytorch-UNet](https://github.
 The default training objective is:
 
 $$
-\mathcal{L}_{total} = \mathcal{L}_{CE} + \mathcal{L}_{Dice} + \lambda_{EF}\left(\frac{\operatorname{MAE}(EF_{pred}, EF_{clinical})}{100}\right)
+\mathcal{L}_{total} = \mathcal{L}_{CE} + \mathcal{L}_{Dice} + \lambda_{EF}\left(\frac{\mathrm{MAE}(EF_{pred}, EF_{clinical})}{100}\right)
 $$
 
-where `lambda_EF` is controlled by `--ef-loss-weight` and defaults to `1.0`. The differentiable EF term uses soft LV probabilities and the configured number of Simpson discs (20 by default).
+where $\lambda_{EF}$ is controlled by `--ef-loss-weight` and defaults to 1.0. The differentiable EF term uses soft LV probabilities and the configured number of Simpson discs (20 by default).
 
 ### Training and evaluation
 
