@@ -5,9 +5,9 @@ from __future__ import annotations
 import torch
 
 from .config import config_from_args
-from .dataset import build_dataloaders, prepare_splits
-from .evaluate import save_all_evaluation_artifacts, save_run_summary
-from .losses import soft_simpson_volume
+from .data import build_dataloaders, prepare_splits
+from .evaluation import save_all_evaluation_artifacts, save_run_summary
+from .training.objectives import soft_simpson_volume
 from .models import build_model
 from .training import restore_best_checkpoint, train_model
 from .utils import get_device, print_environment, save_training_pair_example, seed_everything
@@ -25,7 +25,7 @@ def run(config):
     train_loader, val_loader, test_loader = loaders
     save_training_pair_example(train_ds, output_dir)
 
-    model, model_source = build_model(device, image_size=config.image_size)
+    model, model_source = build_model(device, image_size=config.image_size, architecture=config.architecture, repo_dir=config.model_repo)
 
     # Differentiable Simpson sanity check from the notebook.
     probe = torch.zeros(
@@ -44,9 +44,9 @@ def run(config):
     print("  Training objective: CE + soft Dice + (EF MAE in percentage points / 100)")
 
     history, best_val, best_checkpoint = train_model(
-        model, train_loader, val_loader, device, config
+        model, train_loader, val_loader, device, config, model_source
     )
-    restore_best_checkpoint(model, best_checkpoint, device)
+    restore_best_checkpoint(model, best_checkpoint, device, model_source)
     metrics = save_all_evaluation_artifacts(
         model, history, prepared, test_loader, test_ds, device, config
     )

@@ -1,0 +1,65 @@
+# Methodology
+
+## How it works
+
+![Echo-EF-Net Pipeline](assets/flowchart.svg)
+
+For each study, preprocessing decodes traced frames and reconstructs their binary LV cavity masks. It retains frames with readable images and nonempty masks on the model grid, then selects:
+
+- **ED:** the frame with the largest traced LV mask area.
+- **ES:** the frame with the smallest traced LV mask area.
+
+Studies with fewer than two eligible frames or the same selected ED and ES frame are excluded. The selected grayscale frames are stacked into a two-channel input, with corresponding masks as targets. Study IDs, official split assignments, and ED/ES pairing are retained through filtering, preprocessing, and evaluation; raw dataset files are read-only.
+
+## Model and training details
+
+### Network input and output
+
+| Component | Description |
+|---|---|
+| Input | `(batch, 2, image_size, image_size)` |
+| Input channel 0 | ED grayscale frame |
+| Input channel 1 | ES grayscale frame |
+| Output | `(batch, 4, image_size, image_size)` logits |
+| Output channels 0–1 | ED background and LV classes |
+| Output channels 2–3 | ES background and LV classes |
+| Default image size | `112 × 112` pixels |
+
+The default is the local implementation in [`src/models/unet.py`](src/models/unet.py). `--architecture milesial_unet --model-repo PATH` selects an existing clean Git checkout of [Milesial's Pytorch-UNet](https://github.com/milesial/Pytorch-UNet); its commit is recorded, and failures are not silently replaced with another model. Checkpoints contain the architecture, source and upstream revision where applicable. Restoration checks that metadata against the constructed model; older checkpoints lacking it require explicit migration. Local model provenance identifies its source file; retain the project revision and working-tree state with run records.
+
+### Objective
+
+The default training objective is:
+
+$$
+\mathcal{L}_{total} = \mathcal{L}_{CE} + \mathcal{L}_{Dice} + \lambda_{EF}\left(\frac{\mathrm{MAE}(EF_{pred}, EF_{clinical})}{100}\right)
+$$
+
+where $\lambda_{EF}$ is controlled by `--ef-loss-weight` and defaults to 1.0. The differentiable EF term uses soft LV probabilities and the configured number of Simpson discs (20 by default).
+
+### Training and evaluation
+
+The default training setup retains the notebook's main choices:
+
+- AdamW optimizer (`learning_rate=1e-4`, `weight_decay=1e-5`).
+- `ReduceLROnPlateau` learning-rate scheduler.
+- Automatic mixed precision when CUDA is available; use `--disable-amp` to turn it off.
+- Gradient clipping with a maximum norm of `1.0`.
+- Horizontal-flip augmentation with probability `0.5` for the training split only.
+- Best-checkpoint selection using the combined validation objective.
+
+The best validation checkpoint is restored before held-out test evaluation. The evaluation reports global and per-frame Dice/IoU and soft-mask EF MAE. Hard-mask EF MAE, RMSE, R², and threshold-defined classification metrics use finite hard-mask estimates; R² requires at least two valid estimates. The valid hard-mask count is reported. Prediction tables and diagnostic plots are also saved.
+
+For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bins must have valid width measurements; remaining bins are interpolated. Previously, the fixed minimum of eight made every estimate with fewer than eight discs invalid. Results with those settings can therefore change; the rule for eight or more discs is unchanged.
+
+## Limitations and interpretation
+
+- **Single-view estimate:** EF is approximated from one echocardiographic view using 20 discs by default. It is not the biplane Simpson method used in many clinical workflows.
+- **Relative volumes:** EDV and ESV are reported in relative pixel³ units because this dataset workflow does not apply physical pixel spacing. They are not clinical volumes in millilitres.
+- **Task-defined threshold:** the default `EF < 50%` cutoff is used for the notebook's binary classification experiment. It is configurable and should not be treated as a clinical diagnosis or decision threshold.
+- **Model generalization:** performance on the EchoNet-Dynamic test split does not establish performance on other datasets, scanners, institutions, patient groups, or acquisition protocols.
+- **Research status:** outputs require independent validation before any clinical interpretation or deployment.
+
+## Implementation plan
+
+The [proposed plan](docs/development/implementation_plan.md) covers tracing, diagnostics, Kaggle wrappers, and verification.

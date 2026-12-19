@@ -1,0 +1,8 @@
+{
+  "seed": 42,
+  "epochs": 1,
+  "batch_size": 4,
+  "train_limit": 16,
+  "val_limit": 8,
+  "test_limit": 8
+}

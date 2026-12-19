@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,8 @@ class RunConfig:
     train_limit: Optional[int] = None
     val_limit: Optional[int] = None
     test_limit: Optional[int] = None
+    architecture: str = "local_unet"
+    model_repo: Optional[str] = None
     seed: int = 42
     image_size: int = 112
     batch_size: int = 8
@@ -44,6 +47,8 @@ class RunConfig:
         self.validate()
 
     def validate(self) -> None:
+        if self.architecture not in ("local_unet", "milesial_unet"):
+            raise ValueError("unsupported architecture")
         for name in ("train_limit", "val_limit", "test_limit"):
             value = getattr(self, name)
             if value is not None and value < 0:
@@ -75,6 +80,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "LV segmentation and Simpson EF estimation."
         )
     )
+    parser.add_argument("--config", type=str, help="JSON experiment settings; CLI options override these values.")
     parser.add_argument("--data-root", type=str, default=None,
                         help="Folder containing FileList.csv, VolumeTracings.csv, and Videos/. "
                              "When omitted, Kaggle/Colab/current-directory discovery is used.")
@@ -86,6 +92,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Maximum validation studies sampled from the official validation split; default: all.")
     parser.add_argument("--test-limit", type=int, default=None,
                         help="Maximum test studies sampled from the official test split; default: all.")
+    parser.add_argument("--architecture", choices=("local_unet", "milesial_unet"), default="local_unet")
+    parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=112)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -103,13 +111,38 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
-    parsed = build_arg_parser().parse_args(args=args)
+    parser = build_arg_parser()
+    initial, _ = parser.parse_known_args(args=args)
+    config_args = []
+    if initial.config:
+        with Path(initial.config).open(encoding="utf-8") as stream:
+            settings = json.load(stream)
+        if not isinstance(settings, dict):
+            parser.error("config must contain a JSON object")
+        actions = {action.dest: action for action in parser._actions if action.dest not in {"help", "config"}}
+        for name, value in settings.items():
+            if name not in actions:
+                parser.error(f"unknown config setting: {name}")
+            action = actions[name]
+            if isinstance(action, argparse._StoreTrueAction):
+                if not isinstance(value, bool):
+                    parser.error(f"{name} must be a boolean")
+                if value:
+                    config_args.append(action.option_strings[0])
+            elif value is not None:
+                if isinstance(value, (dict, list, bool)):
+                    parser.error(f"invalid value for {name}")
+                config_args.extend([action.option_strings[0], str(value)])
+    import sys
+    parsed = parser.parse_args(config_args + (sys.argv[1:] if args is None else args))
     return RunConfig(
         data_root=parsed.data_root,
         output_dir=parsed.output_dir,
         train_limit=parsed.train_limit,
         val_limit=parsed.val_limit,
         test_limit=parsed.test_limit,
+        architecture=parsed.architecture,
+        model_repo=parsed.model_repo,
         seed=parsed.seed,
         image_size=parsed.image_size,
         batch_size=parsed.batch_size,

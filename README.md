@@ -1,124 +1,27 @@
 # EchoNet-Dynamic: Left Ventricular Segmentation and Ejection Fraction Estimation
 
-A project that uses a U-Net to segment the left-ventricular (LV) cavity in paired end-diastolic (ED) and end-systolic (ES) echocardiography frames from **EchoNet-Dynamic**, then estimates ejection fraction (EF) from the predicted masks using a single-view, 20-disc Simpson approximation.
+A project that uses a U-Net to segment the left-ventricular (LV) cavity in paired end-diastolic (ED) and end-systolic (ES) echocardiography frames from **EchoNet-Dynamic**, then estimates ejection fraction (EF) from the predicted masks using a single-view Simpson approximation with 20 discs by default.
 
 > **Research use only.** This implementation is an experimental reproduction of a notebook workflow. It is not a clinically validated tool and must not be used for diagnosis or treatment decisions.
 
-## Contents
-
-- [Highlights](#highlights)
-- [How it works](#how-it-works)
-- [Model and training details](#model-and-training-details)
-- [Repository structure](#repository-structure)
-- [Dataset](#dataset)
-- [Installation](#installation)
-- [Run with Python](#run-with-python)
-- [Run on Kaggle](#run-on-kaggle)
-- [Configuration](#configuration)
-- [Outputs](#outputs)
-- [Reference results](#reference-results)
-- [Limitations and interpretation](#limitations-and-interpretation)
-- [References and acknowledgements](#references-and-acknowledgements)
-
-## Highlights
-
-- **Paired-frame segmentation:** uses ED and ES grayscale frames as a two-channel input and predicts LV/background logits for both phases.
-- **Trace-derived masks:** reconstructs LV cavity masks from the EchoNet-Dynamic `VolumeTracings.csv` annotations.
-- **Combined objective:** retains the notebook's Cross-Entropy, soft Dice, and differentiable Simpson-based EF error objective.
-- **EF estimation:** reports soft-mask and hard-mask EF estimates using a single-view 20-disc approximation.
-- **Official data splits:** uses the train, validation, and test assignments supplied in `FileList.csv`; it does not create a new random split.
-- **Reusable execution:** supports a Python command-line entry point, configurable experiment settings, checkpoints, CSV results, and plots.
-- **Kaggle workflow:** includes instructions for running the Python modules from a Kaggle Notebook with GPU acceleration.
-
-## How it works
-
-![Echo-EF-Net Pipeline](assets/flowchart.svg)
-
-For each study, the preprocessing pipeline reads the annotated frames, reconstructs a binary LV cavity mask for each traced frame, and selects:
-
-- **ED:** the frame with the largest traced LV mask area.
-- **ES:** the frame with the smallest traced LV mask area.
-
-The selected grayscale frames are stacked into a two-channel input. The corresponding masks are used as the ED and ES segmentation targets.
-
-## Model and training details
-
-### Network input and output
-
-| Component | Description |
-|---|---|
-| Input | `(batch, 2, image_size, image_size)` |
-| Input channel 0 | ED grayscale frame |
-| Input channel 1 | ES grayscale frame |
-| Output | `(batch, 4, image_size, image_size)` logits |
-| Output channels 0–1 | ED background and LV classes |
-| Output channels 2–3 | ES background and LV classes |
-| Default image size | `112 × 112` pixels |
-
-The model loader first attempts to use [Milesial's Pytorch-UNet](https://github.com/milesial/Pytorch-UNet). If that repository cannot be cloned or imported, the project uses the U-Net-compatible fallback implementation in [`src/models.py`](src/models.py).
-
-### Objective
-
-The default training objective is:
-
-$$
-\mathcal{L}_{total} = \mathcal{L}_{CE} + \mathcal{L}_{Dice} + \lambda_{EF}\left(\frac{\mathrm{MAE}(EF_{pred}, EF_{clinical})}{100}\right)
-$$
-
-where $\lambda_{EF}$ is controlled by `--ef-loss-weight` and defaults to 1.0. The differentiable EF term uses soft LV probabilities and the configured number of Simpson discs (20 by default).
-
-### Training and evaluation
-
-The default training setup retains the notebook's main choices:
-
-- AdamW optimizer (`learning_rate=1e-4`, `weight_decay=1e-5`).
-- `ReduceLROnPlateau` learning-rate scheduler.
-- Automatic mixed precision when CUDA is available; use `--disable-amp` to turn it off.
-- Gradient clipping with a maximum norm of `1.0`.
-- Horizontal-flip augmentation with probability `0.5` for the training split only.
-- Best-checkpoint selection using the combined validation objective.
-
-The held-out test evaluation reports global and per-frame Dice/IoU, EF MAE/RMSE/R², and metrics for the threshold-defined EF classification task. It also saves prediction tables and diagnostic plots.
-
-## Repository structure
-
-```text
-.
-├── README.md
-├── requirements.txt
-├── .gitignore
-├── notebooks/
-│   └── revised-unet.ipynb
-└── src/
-    ├── __init__.py
-    ├── config.py       # Runtime configuration and command-line arguments
-    ├── dataset.py      # CSV parsing, split handling, videos, tracing masks, datasets
-    ├── models.py       # Milesial U-Net import and local fallback architecture
-    ├── losses.py       # Segmentation losses and differentiable Simpson EF objective
-    ├── training.py     # Training loop, validation, and checkpoint management
-    ├── evaluate.py     # Test evaluation, metrics, plots, and run summary
-    ├── utils.py        # Reproducibility, device helpers, and visualizations
-    └── train.py        # Main Python entry point
-```
-
-Run the commands below from the repository root (the directory containing this `README.md`).
+See [methodology.md](methodology.md) for the method and limitations.
 
 ## Dataset
 
-This project expects the EchoNet-Dynamic dataset to be available locally or attached as an input dataset in Kaggle. The required layout is:
+Use the [EchoNet-Dynamic dataset on Kaggle](https://www.kaggle.com/datasets/mahnurrahman/echonet-dynamic) as a local download or an attached Kaggle input. The loader expects this layout:
 
 ```text
 <DATA_ROOT>/
 ├── FileList.csv
 ├── VolumeTracings.csv
 └── Videos/
-    ├── <study-id>.mp4
+    ├── <study-id>.avi  # .mp4 is also supported
     ├── ...
 ```
 
-The loader searches for both CSV files and expects the `Videos/` directory alongside them. Video discovery currently uses `.mp4` files.
+The CSV files must be alongside `Videos/`. Video extensions are case-insensitive; duplicate study IDs are rejected. The Kaggle mirror's layout has not been verified in an attached session.
 
-The CSV files must contain the following information (column matching is case-insensitive and supports the aliases implemented in `src/dataset.py`):
+Required CSV information (column matching is case-insensitive; aliases are in `src/data/preparation.py`):
 
 | File | Required information |
 |---|---|
@@ -134,9 +37,9 @@ If `--data-root` is omitted, the loader searches these locations recursively:
 2. `/content`
 3. The current working directory
 
-To avoid selecting the wrong dataset when multiple copies are attached, pass `--data-root` explicitly. The value may be a parent directory; the loader searches below it for `FileList.csv` and `VolumeTracings.csv`.
+Pass `--data-root` explicitly when multiple copies exist. It may be a parent directory; the loader searches below it for both CSV files.
 
-The official split labels in `FileList.csv` are preserved. Optional `--train-limit`, `--val-limit`, and `--test-limit` arguments select rows from the respective official splits using the configured random seed. Rows with missing videos, insufficient tracing frames, unreadable frames, or missing EF labels may subsequently be skipped during preprocessing, so the final usable sample count can be lower than a requested limit.
+Official splits are preserved. `--train-limit`, `--val-limit`, and `--test-limit` sample rows within each split using the configured seed, before preprocessing excludes unusable records. Usable counts may therefore be lower than the limits.
 
 ## Installation
 
@@ -145,15 +48,15 @@ The official split labels in `FileList.csv` are preserved. Optional `--train-lim
 - Python **3.10 or newer**
 - PyTorch **2.0 or newer**
 - NumPy, pandas, OpenCV, Matplotlib, and scikit-learn (installed through `requirements.txt`)
-- Git for the optional Milesial U-Net clone fallback path
+- Git for the optional Milesial U-Net checkout
 
 ### Create an environment
 
 Clone your repository, then enter its directory:
 
 ```bash
-git clone https://github.com/your-username/echonet-lv-segmentation-ef.git
-cd echonet-lv-segmentation-ef
+git clone https://github.com/r-b-1-5/echo-ef-net.git
+cd echo-ef-net
 ```
 
 Create and activate a virtual environment.
@@ -181,7 +84,7 @@ python -m pip install -r requirements.txt
 
 For a local NVIDIA GPU, install a PyTorch build compatible with your CUDA setup by using the [official PyTorch installation selector](https://pytorch.org/get-started/locally/). Then install the remaining project requirements. The project enables automatic mixed precision only when CUDA is available.
 
-> **Internet access and model loading:** `src/models.py` attempts to clone Milesial's Pytorch-UNet if it is not already present. If cloning or importing it fails, the included local U-Net-compatible fallback is used. The other Python dependencies must also be installed in the environment before running the project.
+The default is the local U-Net. Select `--architecture milesial_unet --model-repo /path/to/clean/Pytorch-UNet` to use an existing clean upstream Git checkout. The checkpoint records the selected source and revision; see [model details](methodology.md#network-input-and-output).
 
 ## Run with Python
 
@@ -196,9 +99,7 @@ This starts preprocessing, model construction, training, best-checkpoint restora
 ### Specify dataset and output directories
 
 ```bash
-python -m src.train \
-  --data-root /path/to/echonet-dynamic \
-  --output-dir ./echonet_results
+python -m src.train --data-root /path/to/echonet-dynamic --output-dir ./echonet_results
 ```
 
 ### Run a small pipeline check first
@@ -206,142 +107,56 @@ python -m src.train \
 Before a full experiment, run a reduced experiment:
 
 ```bash
-python -m src.train \
-  --epochs 2 \
-  --train-limit 120 \
-  --val-limit 30 \
-  --test-limit 15
+python -m src.train --epochs 2 --train-limit 120 --val-limit 30 --test-limit 15
 ```
 
-This is a smoke run to check dataset discovery, preprocessing, training, checkpointing, and evaluation. It is **not** a replacement for the full experiment or a performance benchmark. Limits apply to rows selected from each official split before unusable records are filtered.
-
-To inspect all currently available command-line options:
-
-```bash
-python -m src.train --help
-```
+This smoke run checks the pipeline; it is not a performance benchmark.
 
 ## Run on Kaggle
 
-The Python package is the execution entry point. You do not need to run the cells in the original notebook to train the refactored project.
+Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
 
-### 1. Create a Kaggle Notebook
+Run the cells in order. The bounded default uses `configs/kaggle_smoke.json`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase limits in a committed config if a split has no usable records.
 
-- Create a new Kaggle Notebook.
-- Under **Notebook options**, select a GPU accelerator.
-- Add the EchoNet-Dynamic dataset using **Add Input**.
-- Also attach the project ZIP as a Kaggle Dataset, or use `git clone` if your Kaggle session has internet access and your repository is public (or otherwise accessible).
+The smoke run evaluates part of the official test split; inspecting results can compromise its independence for final evaluation. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory. Save the notebook version with outputs and retain both directories. Hosted execution has not been verified.
 
-### 2. Extract the project ZIP
+The bounded wrapper can also be run directly:
 
-If you uploaded the project ZIP as a Kaggle Dataset, extract it into the writable working directory. Replace `your-project-zip-dataset` and the ZIP filename with the dataset folder and archive name shown in your Kaggle Notebook's **Input** panel:
-
-```python
-!unzip -q /kaggle/input/your-project-zip-dataset/echonet_unet_project.zip -d /kaggle/working/
-%cd /kaggle/working/echonet_unet_project
+```bash
+python -m scripts.kaggle_smoke --data-root /path/to/echonet --dataset-version "dataset slug and exact version" --output-dir /path/to/new/output
 ```
-
-If you are cloning the GitHub repository instead, replace `your-username` with your GitHub account name and use:
-
-```python
-!git clone https://github.com/your-username/echonet-lv-segmentation-ef.git /kaggle/working/echonet_unet_project
-%cd /kaggle/working/echonet_unet_project
-```
-
-### 3. Install dependencies
-
-```python
-!python -m pip install -r requirements.txt
-```
-
-Kaggle images commonly include PyTorch already. If the installed version satisfies the requirement, pip should not need to replace it. If you need to install or change the PyTorch CUDA build, follow the [official PyTorch installation instructions](https://pytorch.org/get-started/locally/).
-
-### 4. Run a smoke experiment
-
-```python
-!python -m src.train --epochs 2 --train-limit 120 --val-limit 30 --test-limit 15
-```
-
-Check the logs and confirm that the run reaches test evaluation and writes files to the output directory.
-
-### 5. Run the full experiment
-
-```python
-!python -m src.train
-```
-
-If automatic discovery finds multiple EchoNet-Dynamic copies, replace `your-echonet-dataset-folder` with the correct Kaggle input directory:
-
-```python
-!python -m src.train --data-root /kaggle/input/your-echonet-dataset-folder
-```
-
-### 6. Download the results
-
-By default, when `/kaggle/working` exists, outputs are saved to:
-
-```text
-/kaggle/working/echonet_results/
-```
-
-Kaggle input datasets are read-only; `/kaggle/working` is the writable location for checkpoints and results. After the run, use the Notebook's output/files panel and save a Notebook version with outputs to retain the generated files.
 
 ## Configuration
 
-The main defaults match the original notebook.
+The main defaults match the original notebook and are defined in `src/config.py`. Pass `--config configs/kaggle_smoke.json` or `--config configs/full.json` to `python -m src.train`; these JSON objects override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Paths are supplied separately through `--data-root` and `--output-dir`. The empty full config uses all defaults and all official split rows. Unknown keys and some invalid values are rejected.
 
-| Argument | Default | Description |
-|---|---:|---|
-| `--data-root` | Auto-discovered | Parent folder containing the dataset CSV files and `Videos/` |
-| `--output-dir` | `./echonet_results` locally; `/kaggle/working/echonet_results` on Kaggle | Output directory |
-| `--train-limit` | All rows | Maximum rows selected from the official training split |
-| `--val-limit` | All rows | Maximum rows selected from the official validation split |
-| `--test-limit` | All rows | Maximum rows selected from the official test split |
-| `--seed` | `42` | Random seed used for sampling and reproducibility helpers |
-| `--image-size` | `112` | Square frame and mask size |
-| `--batch-size` | `8` | Batch size |
-| `--epochs` | `50` | Number of training epochs |
-| `--learning-rate` | `0.0001` | AdamW learning rate |
-| `--weight-decay` | `0.00001` | AdamW weight decay |
-| `--num-workers` | `0` | DataLoader worker count |
-| `--disable-amp` | Off | Disable automatic mixed precision |
-| `--simpson-discs` | `20` | Number of discs used for Simpson volume approximation |
-| `--ef-loss-weight` | `1.0` | Weight applied to the scaled EF MAE term |
-| `--task-ef-threshold` | `50.0` | EF percentage threshold used by the binary task |
+Run `python -m src.train --help` for all options and defaults.
 
-The complete and authoritative list for the installed version is available through `python -m src.train --help`.
+## Code organization
+
+`src/data/` handles source files, paired-study preparation, and loaders;
+`src/models/` contains model implementations and construction; `src/training/`
+contains the training loop and objectives; and `src/evaluation/` handles
+prediction, diagnostics, and reporting. `src/train.py` remains the shared
+entry point and `src/config.py` owns the defaults. The previous `src.dataset`,
+`src.evaluate`, and `src.losses` imports remain available as compatibility
+exports. Focused regression tests live in `tests/` and run with
+`python -m unittest discover -s tests`.
+
+A bounded CPU pilot of the updated entry point completed with the local U-Net
+on synthetic videos, including a seven-disc hard-mask check. See the [pilot
+record](docs/development/session_logs/2026-12-19-review-fixes-pilot.md) for
+settings, results, and limitations.
 
 ## Outputs
 
-The run writes its files to the configured output directory. The following artifacts are generated:
-
-| File | Description |
-|---|---|
-| `best_unet_echonet.pth` | Best validation checkpoint, including model/optimizer state, epoch, and training history |
-| `best_unet_echonet_state_dict.pth` | State dictionary of the model restored from the best checkpoint |
-| `test_predictions.csv` | Study-level clinical EF, soft/hard Simpson EF, EDV/ESV estimates, metadata, and threshold-task labels |
-| `run_summary.txt` | Device, model source, usable split counts, best validation objective, and test metrics |
-| `training_curves.png` | Training and validation objective/component curves |
-| `learning_rate.png` | Learning-rate schedule |
-| `pipeline_flowchart.png` | Saved workflow schematic |
-| `example_training_pair.png` | Example ED/ES pair and reference masks |
-| `example_raw_video_frame.png` | Example raw video frame inspected during preprocessing |
-| `reference_simpson_geometry.png` | Reference-mask Simpson geometry check |
-| `volume_ef_distributions.png` | Estimated EDV, ESV, and hard-mask EF distributions |
-| `five_test_segmentation_examples.png` | Reference and predicted masks for up to five test studies |
-| `predicted_ed_es_masks.png` | Predicted ED and ES masks for a held-out example |
-| `simpson_disc_widths.png` | ED and ES disc widths for a held-out example |
-| `ef_agreement_bland_altman.png` | EF agreement and Bland–Altman plots, when enough valid hard-mask estimates exist |
-| `hfre_task_confusion_matrix.png` | Confusion matrix for the threshold-defined EF task, when valid estimates exist |
-| `hfre_task_roc.png` | ROC curve for the threshold-defined EF task, when both target classes are present |
-
-Some evaluation artifacts are conditional. For example, the ROC curve is generated only when the evaluated subset contains both target classes; EF agreement plots require enough valid hard-mask estimates.
+The output directory contains the best checkpoint and state dictionary, `test_predictions.csv`, `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes.
 
 ## Reference results 
 
-The table below reports the saved metrics from the original execution in [`notebooks/revised-unet.ipynb`](notebooks/revised-unet.ipynb). 
+The table below records the reported test metrics from an earlier run of `revised-unet.ipynb`. The notebook and its run artifacts are unavailable in this checkout.
 
-The saved run reports 7,460 usable training studies, 1,288 validation studies, and 1,276 test studies.
+The saved run reports 7,460 usable training studies, 1,288 validation studies, and 1,276 test studies. The number of valid hard-mask EF estimates is unavailable.
 
 | Metric | Recorded result |
 |---|---:|
@@ -358,19 +173,11 @@ The saved run reports 7,460 usable training studies, 1,288 validation studies, a
 
 These values describe the notebook's saved test evaluation and should not be interpreted as a guarantee that a new run will produce identical results. Hardware, dependency versions, model source, and execution conditions can affect reproducibility.
 
-## Limitations and interpretation
-
-- **Single-view estimate:** EF is approximated from one echocardiographic view using a 20-disc method. It is not the biplane Simpson method used in many clinical workflows.
-- **Relative volumes:** EDV and ESV are reported in relative pixel³ units because this dataset workflow does not apply physical pixel spacing. They are not clinical volumes in millilitres.
-- **Task-defined threshold:** the default `EF < 50%` cutoff is used for the notebook's binary classification experiment. It is configurable and should not be treated as a clinical diagnosis or decision threshold.
-- **Model generalization:** performance on the EchoNet-Dynamic test split does not establish performance on other datasets, scanners, institutions, patient groups, or acquisition protocols.
-- **Research status:** outputs require independent validation before any clinical interpretation or deployment.
-
 ## References and acknowledgements
 
 1. Ouyang, D. et al. **Video-based AI for beat-to-beat assessment of cardiac function.** *Nature* (2020). [https://doi.org/10.1038/s41586-020-2145-8](https://doi.org/10.1038/s41586-020-2145-8)
 2. **EchoNet-Dynamic** dataset and project resources: [official repository](https://github.com/echonet/dynamic) · [project website](https://echonet.github.io/dynamic/).
-3. **Milesial/Pytorch-UNet:** [upstream implementation](https://github.com/milesial/Pytorch-UNet), which the model loader attempts to import before using the included fallback.
+3. **Milesial/Pytorch-UNet:** [upstream implementation](https://github.com/milesial/Pytorch-UNet), available as an explicit model selection.
 
 
 Please follow the EchoNet-Dynamic dataset's own access and use conditions when obtaining or sharing the data. The dataset is not bundled in this repository.

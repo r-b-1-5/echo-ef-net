@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .losses import combined_objective
+from .objectives import combined_objective
 
 
 def run_one_epoch(
@@ -72,7 +72,7 @@ def run_one_epoch(
     )
 
 
-def train_model(model, train_loader, val_loader, device, config):
+def train_model(model, train_loader, val_loader, device, config, model_source):
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
     )
@@ -89,7 +89,7 @@ def train_model(model, train_loader, val_loader, device, config):
         "lr": [],
     }
     best_val = float("inf")
-    best_checkpoint = config.resolved_output_dir / "best_unet_echonet.pth"
+    best_checkpoint = config.resolved_output_dir / f"best_{config.architecture}_echonet.pth"
 
     print("Starting training")
     print(f"  Train studies : {len(train_loader.dataset):,}")
@@ -131,6 +131,7 @@ def train_model(model, train_loader, val_loader, device, config):
         if val_metrics["total"] < best_val:
             best_val = val_metrics["total"]
             torch.save({
+                "model_provenance": model_source,
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),
@@ -148,9 +149,11 @@ def train_model(model, train_loader, val_loader, device, config):
     return history, best_val, best_checkpoint
 
 
-def restore_best_checkpoint(model, checkpoint_path: Path, device):
+def restore_best_checkpoint(model, checkpoint_path: Path, device, model_source):
     """Restore the checkpoint selected by the combined validation objective."""
     checkpoint = torch.load(checkpoint_path, map_location=device)
+    if checkpoint.get("model_provenance") != model_source:
+        raise ValueError("checkpoint model provenance does not match the selected model")
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
     print(

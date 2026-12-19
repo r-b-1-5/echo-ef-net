@@ -1,10 +1,4 @@
-"""Milesial U-Net loading with the notebook's local compatible fallback."""
-
-from __future__ import annotations
-
-import subprocess
-import sys
-from pathlib import Path
+"""Local U-Net fallback architecture."""
 
 import torch
 import torch.nn as nn
@@ -102,55 +96,3 @@ class LocalUNet(nn.Module):
         return self.outc(x)
 
 
-def build_model(device: torch.device, image_size: int = 112, repo_dir: Path | None = None):
-    """Prefer milesial/Pytorch-UNet; use the exact notebook fallback if unavailable."""
-    if repo_dir is None:
-        repo_dir = (
-            Path("/kaggle/working/Pytorch-UNet")
-            if Path("/kaggle/working").exists()
-            else Path.cwd() / "Pytorch-UNet"
-        )
-    repo_dir = Path(repo_dir)
-    unet_imported_from_repo = False
-    unet_class = None
-
-    try:
-        if not repo_dir.exists():
-            print("Cloning the requested U-Net repository...")
-            subprocess.run(
-                [
-                    "git", "clone", "--depth", "1",
-                    "https://github.com/milesial/Pytorch-UNet.git", str(repo_dir),
-                ],
-                check=True, capture_output=True, text=True,
-            )
-        sys.path.insert(0, str(repo_dir))
-        from unet import UNet as MilesialUNet
-
-        unet_class = MilesialUNet
-        unet_imported_from_repo = True
-        print("Successfully imported UNet from:", repo_dir)
-    except Exception as exc:
-        print("Repository import was unavailable; using the local U-Net-compatible fallback.")
-        print("Reason:", repr(exc))
-
-    if not unet_imported_from_repo:
-        unet_class = LocalUNet
-
-    model = unet_class(n_channels=2, n_classes=4, bilinear=True).to(device)
-    print("\nModel constructed:")
-    print(model.__class__.__name__, "| source:",
-          "Milesial repository" if unet_imported_from_repo else "local fallback")
-    print("  Input channels : 2 (ED grayscale, ES grayscale)")
-    print("  Output channels: 4 (ED background/LV, ES background/LV)")
-    print("  Parameters     :", f"{sum(parameter.numel() for parameter in model.parameters()):,}")
-    with torch.no_grad():
-        dummy_output = model(torch.zeros(1, 2, image_size, image_size, device=device))
-    print("  Forward test   : input", f"(1,2,{image_size},{image_size}) -> output",
-          tuple(dummy_output.shape))
-    if tuple(dummy_output.shape) != (1, 4, image_size, image_size):
-        raise RuntimeError(
-            f"Unexpected U-Net output shape {tuple(dummy_output.shape)}; "
-            f"expected {(1, 4, image_size, image_size)}"
-        )
-    return model, unet_imported_from_repo
