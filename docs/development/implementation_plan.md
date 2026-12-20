@@ -1,6 +1,6 @@
 # Echo-EF-Net implementation plan
 
-**Status** · Proposed for approval.
+**Status** · Implemented; synthetic verification and remaining limits are recorded in the [session log](session_logs/2026-12-20-trace-diagnostics-validation-pilot.md).
 
 ## Scope
 

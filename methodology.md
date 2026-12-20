@@ -50,6 +50,8 @@ The default training setup retains the notebook's main choices:
 
 The best validation checkpoint is restored before held-out test evaluation. The evaluation reports global and per-frame Dice/IoU and soft-mask EF MAE. Hard-mask EF MAE, RMSE, R², and threshold-defined classification metrics use finite hard-mask estimates; R² requires at least two valid estimates. The valid hard-mask count is reported. Prediction tables and diagnostic plots are also saved.
 
+With `--validation-only`, the test split is excluded from study preparation and evaluation, and the restored checkpoint is evaluated on validation instead. This is a development check: the same validation data also selects the checkpoint, so its metrics are not held-out estimates. The shared metadata files are read to identify the official splits.
+
 For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bins must have valid width measurements; remaining bins are interpolated. Previously, the fixed minimum of eight made every estimate with fewer than eight discs invalid. Results with those settings can therefore change; the rule for eight or more discs is unchanged.
 
 ## Limitations and interpretation

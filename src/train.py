@@ -23,7 +23,8 @@ def run(config):
     datasets, loaders = build_dataloaders(prepared, config, device)
     train_ds, val_ds, test_ds = datasets
     train_loader, val_loader, test_loader = loaders
-    save_training_pair_example(train_ds, output_dir)
+    if config.plots == "on" and config.max_plot_examples > 0:
+        save_training_pair_example(train_ds, output_dir)
 
     model, model_source = build_model(device, image_size=config.image_size, architecture=config.architecture, repo_dir=config.model_repo)
 
@@ -48,7 +49,8 @@ def run(config):
     )
     restore_best_checkpoint(model, best_checkpoint, device, model_source)
     metrics = save_all_evaluation_artifacts(
-        model, history, prepared, test_loader, test_ds, device, config
+        model, history, prepared, val_loader if config.validation_only else test_loader,
+        val_ds if config.validation_only else test_ds, device, config
     )
     save_run_summary(model, model_source, prepared, best_val, metrics, device, config)
     return model, metrics

@@ -36,7 +36,11 @@ def main():
     frame = find_column(trace_data, ["Frame"])
     for col in ("X1", "Y1", "X2", "Y2"):
         find_column(trace_data, [col])
-    videos = [p for p in (root / "Videos").rglob("*") if p.is_file() and p.suffix.lower() in {".avi", ".mp4"}]
+    if args.run_kind == "smoke":
+        files = files[files[split_col].astype(str).str.strip().str.upper().isin({"TRAIN", "TRAINING", "VAL", "VALID", "VALIDATION"})].copy()
+        allowed = set(files[file_col].map(normalize_stem))
+        trace_data = trace_data[trace_data[trace_file].map(normalize_stem).isin(allowed)].copy()
+    videos = [p for p in (root / "Videos").rglob("*") if p.is_file() and p.suffix.lower() in {".avi", ".mp4"} and (args.run_kind != "smoke" or p.stem in allowed)]
     video_keys = [p.stem for p in videos]
     if len(video_keys) != len(set(video_keys)):
         raise ValueError("Duplicate video study IDs detected")
@@ -47,7 +51,10 @@ def main():
     counts = files.loc[matched, split_col].astype(str).str.strip().str.upper().value_counts().to_dict()
     print(f"Dataset root: {root}\nFileList columns: {files.columns.tolist()}\nTrace columns: {trace_data.columns.tolist()}", flush=True)
     print(f"Video files: {len(videos)}; rows with video and at least two traced frames by split: {counts}", flush=True)
-    for aliases in ({"TRAIN", "TRAINING"}, {"VAL", "VALID", "VALIDATION"}, {"TEST", "TESTING"}):
+    split_aliases = [{"TRAIN", "TRAINING"}, {"VAL", "VALID", "VALIDATION"}]
+    if args.run_kind == "full":
+        split_aliases.append({"TEST", "TESTING"})
+    for aliases in split_aliases:
         if not any(counts.get(name, 0) for name in aliases):
             raise RuntimeError(f"No matched rows for split aliases {sorted(aliases)}")
 
@@ -63,6 +70,7 @@ def main():
     settings = json.loads(config_path.read_text(encoding="utf-8"))
     command = [sys.executable, "-m", "src.train", "--config", str(config_path),
                "--data-root", str(root), "--output-dir", str(output)]
+    command.append("--validation-only" if args.run_kind == "smoke" else "--no-validation-only")
     resolved = config_from_args(command[3:])
     provenance = {"run_kind": args.run_kind, "dataset_version": args.dataset_version, "dataset_root": str(root),
                   "code_revision": revision.stdout.strip(), "command": command, "settings": settings,
@@ -82,7 +90,7 @@ def main():
         result = process.wait()
     if result:
         raise RuntimeError(f"Training failed with exit code {result}; see {log_path}")
-    for name in (f"best_{resolved.architecture}_echonet.pth", f"best_{resolved.architecture}_echonet_state_dict.pth", "test_predictions.csv", "run_summary.txt"):
+    for name in (f"best_{resolved.architecture}_echonet.pth", f"best_{resolved.architecture}_echonet_state_dict.pth", ("validation_predictions.csv" if args.run_kind == "smoke" else "test_predictions.csv"), "run_summary.txt"):
         path = output / name
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty required artifact: {path}")

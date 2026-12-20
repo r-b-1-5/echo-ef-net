@@ -38,7 +38,7 @@ class EchoNetPairs(Dataset):
 def build_dataloaders(prepared: Dict[str, dict], config, device: torch.device):
     train_ds = EchoNetPairs(prepared["train"], augment=True)
     val_ds = EchoNetPairs(prepared["val"], augment=False)
-    test_ds = EchoNetPairs(prepared["test"], augment=False)
+    test_ds = None if config.validation_only else EchoNetPairs(prepared["test"], augment=False)
     pin_memory = device.type == "cuda"
     train_loader = DataLoader(
         train_ds, batch_size=config.batch_size, shuffle=True,
@@ -48,7 +48,7 @@ def build_dataloaders(prepared: Dict[str, dict], config, device: torch.device):
         val_ds, batch_size=config.batch_size, shuffle=False,
         num_workers=config.num_workers, pin_memory=pin_memory,
     )
-    test_loader = DataLoader(
+    test_loader = None if test_ds is None else DataLoader(
         test_ds, batch_size=config.batch_size, shuffle=False,
         num_workers=config.num_workers, pin_memory=pin_memory,
     )

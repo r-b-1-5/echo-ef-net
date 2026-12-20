@@ -5,6 +5,8 @@ import math
 import numpy as np
 import torch
 
+from ..progress import progress
+
 def simpson_volume_from_binary_mask(mask, n_discs=20):
     """Hard-mask single-view Simpson volume: (volume_px3, long_axis_px, disc widths)."""
     if n_discs <= 0:
@@ -49,11 +51,11 @@ def simpson_volume_from_binary_mask(mask, n_discs=20):
 
 
 @torch.no_grad()
-def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="test"):
+def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="test", progress_mode="auto"):
     model.eval()
     all_images, all_masks, all_probs = [], [], []
     all_clinical_ef, all_soft_ef = [], []
-    for images, masks, clinical_ef in loader:
+    for images, masks, clinical_ef in progress(loader, progress_mode, desc=split_name.capitalize(), leave=False):
         images = images.to(device, dtype=torch.float32)
         logits = model(images).float()
         batch_size, _, height, width = logits.shape

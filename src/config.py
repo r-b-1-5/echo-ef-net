@@ -20,6 +20,10 @@ class RunConfig:
     train_limit: Optional[int] = None
     val_limit: Optional[int] = None
     test_limit: Optional[int] = None
+    validation_only: bool = False
+    progress: str = "auto"
+    plots: str = "on"
+    max_plot_examples: int = 5
     architecture: str = "local_unet"
     model_repo: Optional[str] = None
     seed: int = 42
@@ -47,6 +51,8 @@ class RunConfig:
         self.validate()
 
     def validate(self) -> None:
+        if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
+            raise ValueError("invalid progress or plot settings")
         if self.architecture not in ("local_unet", "milesial_unet"):
             raise ValueError("unsupported architecture")
         for name in ("train_limit", "val_limit", "test_limit"):
@@ -92,6 +98,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="Maximum validation studies sampled from the official validation split; default: all.")
     parser.add_argument("--test-limit", type=int, default=None,
                         help="Maximum test studies sampled from the official test split; default: all.")
+    parser.add_argument("--validation-only", action=argparse.BooleanOptionalAction, default=False, help="Train and evaluate validation only; do not evaluate test studies.")
+    parser.add_argument("--progress", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--plots", choices=("on", "off"), default="on")
+    parser.add_argument("--max-plot-examples", type=int, default=5)
     parser.add_argument("--architecture", choices=("local_unet", "milesial_unet"), default="local_unet")
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--seed", type=int, default=42)
@@ -124,7 +134,7 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
             if name not in actions:
                 parser.error(f"unknown config setting: {name}")
             action = actions[name]
-            if isinstance(action, argparse._StoreTrueAction):
+            if isinstance(action, (argparse._StoreTrueAction, argparse.BooleanOptionalAction)):
                 if not isinstance(value, bool):
                     parser.error(f"{name} must be a boolean")
                 if value:
@@ -141,6 +151,10 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
         train_limit=parsed.train_limit,
         val_limit=parsed.val_limit,
         test_limit=parsed.test_limit,
+        validation_only=parsed.validation_only,
+        progress=parsed.progress,
+        plots=parsed.plots,
+        max_plot_examples=parsed.max_plot_examples,
         architecture=parsed.architecture,
         model_repo=parsed.model_repo,
         seed=parsed.seed,

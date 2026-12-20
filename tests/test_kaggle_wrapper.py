@@ -1,0 +1,59 @@
+"""Check the Kaggle wrapper's split policy without invoking hosted services."""
+import csv
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from scripts import kaggle_smoke
+
+
+class StopBeforeTraining(Exception):
+    pass
+
+
+class KaggleWrapperTests(unittest.TestCase):
+    def test_smoke_forces_validation_only_and_full_requires_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            videos = root / "Videos"
+            videos.mkdir(parents=True)
+            studies = [("test_first", "TEST"), ("train", "TRAIN"), ("val", "VAL")]
+            for name, _ in studies:
+                (videos / (name + ".avi")).touch()
+            with (root / "FileList.csv").open("w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["FileName", "Split", "EF"])
+                writer.writerows((name + ".avi", split, 55) for name, split in studies)
+            with (root / "VolumeTracings.csv").open("w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["FileName", "Frame", "X1", "Y1", "X2", "Y2"])
+                for name, _ in studies:
+                    for frame in (0, 1):
+                        writer.writerow([name + ".avi", frame, 1, 1, 5, 5])
+            for kind in ("smoke", "full"):
+                with self.subTest(kind=kind):
+                    command = []
+                    def stop_before_training(args, **kwargs):
+                        command.extend(args)
+                        raise StopBeforeTraining()
+                    argv = ["kaggle_smoke", "--data-root", str(root), "--dataset-version", "fixture v1",
+                            "--output-dir", str(Path(tmp) / kind)]
+                    if kind == "full":
+                        # Deliberately use the validation-only profile to check the override.
+                        argv += ["--run-kind", "full", "--config", "configs/kaggle_smoke.json"]
+                    clean_git = SimpleNamespace(returncode=0, stdout="")
+                    with patch.object(sys, "argv", argv), patch.object(kaggle_smoke.subprocess, "run", return_value=clean_git), \
+                         patch.object(kaggle_smoke.subprocess, "Popen", side_effect=stop_before_training):
+                        with self.assertRaises(StopBeforeTraining):
+                            kaggle_smoke.main()
+                    self.assertEqual("--validation-only" in command, kind == "smoke")
+                    self.assertEqual("--no-validation-only" in command, kind == "full")
+                    self.assertEqual(kaggle_smoke.config_from_args(command[3:]).validation_only, kind == "smoke")
+                    self.assertEqual(command[1:3], ["-m", "src.train"])
+
+
+if __name__ == "__main__":
+    unittest.main()

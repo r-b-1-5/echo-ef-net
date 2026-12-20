@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from .objectives import combined_objective
+from ..progress import progress
 
 
 def run_one_epoch(
@@ -26,7 +27,7 @@ def run_one_epoch(
     all_ef_pred, all_ef_true = [], []
     context = torch.enable_grad() if training else torch.no_grad()
     with context:
-        for batch_idx, (images, masks, clinical_ef) in enumerate(loader, start=1):
+        for batch_idx, (images, masks, clinical_ef) in enumerate(progress(loader, config.progress, desc="Train" if training else "Validation", leave=False), start=1):
             images = images.to(device, dtype=torch.float32, non_blocking=True)
             masks = masks.to(device, dtype=torch.long, non_blocking=True)
             clinical_ef = clinical_ef.to(device, dtype=torch.float32, non_blocking=True)

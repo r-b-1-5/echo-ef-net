@@ -30,11 +30,12 @@ from .plots import save_training_plots, save_reference_simpson_demo
 
 def evaluate_test_split(model, test_loader, test_ds, device, config):
     output_dir = config.resolved_output_dir
+    label = "validation" if config.validation_only else "test"
     test_results = predict_split(
         model, test_loader, test_ds, device,
-        n_discs=config.simpson_discs, split_name="test",
+        n_discs=config.simpson_discs, split_name=label, progress_mode=config.progress,
     )
-    print("Test predictions generated:")
+    print(f"{label.capitalize()} predictions generated:")
     for key in [
         "images", "masks_true", "masks_pred", "probs", "clinical_ef", "soft_ef",
         "hard_edv_px3", "hard_esv_px3", "hard_ef",
@@ -61,7 +62,7 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
             per_image_dice.append((2 * inter) / (denom + 1e-8))
             per_image_iou.append(inter / (uni + 1e-8))
 
-    print("\nSegmentation metrics on test split:")
+    print(f"\nSegmentation metrics on {label} split:")
     print(f"  Global foreground Dice : {seg_dice:.4f}")
     print(f"  Global foreground IoU  : {seg_iou:.4f}")
     print(f"  Mean per-frame Dice     : {np.mean(per_image_dice):.4f} ± {np.std(per_image_dice):.4f}")
@@ -96,9 +97,9 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     results_table["EF_hard_simpson_pct"] = hard_pred
     results_table["HFrEF_task_true_EF_lt_50"] = clinical < config.task_ef_threshold
     results_table["HFrEF_task_pred_EF_lt_50"] = hard_pred < config.task_ef_threshold
-    results_csv = output_dir / "test_predictions.csv"
+    results_csv = output_dir / f"{label}_predictions.csv"
     results_table.to_csv(results_csv, index=False)
-    print("\nSaved study-level test predictions to:", results_csv)
+    print(f"\nSaved study-level {label} predictions to:", results_csv)
 
     # EF agreement and Bland–Altman analysis using valid hard-mask EF estimates.
     if valid_hard.sum() > 1:
@@ -109,27 +110,28 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
         bias = float(np.mean(diff_pair))
         sd_diff = float(np.std(diff_pair, ddof=1))
         loa_low, loa_high = bias - 1.96 * sd_diff, bias + 1.96 * sd_diff
-        fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-        axes[0].scatter(true_valid, pred_valid, alpha=0.55, s=22)
-        axes[0].plot([0, 100], [0, 100], "k--", linewidth=1)
-        axes[0].set_xlim(0, 100)
-        axes[0].set_ylim(0, 100)
-        axes[0].set_xlabel("Clinical EF (%)")
-        axes[0].set_ylabel("Hard-mask Simpson EF (%)")
-        axes[0].set_title("EF agreement: predicted vs clinical")
-        axes[0].grid(alpha=0.25)
-        axes[1].scatter(mean_pair, diff_pair, alpha=0.55, s=22)
-        axes[1].axhline(bias, color="black", linestyle="--", label=f"Bias = {bias:.1f}")
-        axes[1].axhline(loa_low, color="red", linestyle=":", label=f"Lower 95% LoA = {loa_low:.1f}")
-        axes[1].axhline(loa_high, color="red", linestyle=":", label=f"Upper 95% LoA = {loa_high:.1f}")
-        axes[1].set_xlabel("Mean of clinical and predicted EF (%)")
-        axes[1].set_ylabel("Predicted − clinical EF (%)")
-        axes[1].set_title("Bland–Altman plot")
-        axes[1].legend(fontsize=8)
-        axes[1].grid(alpha=0.25)
-        plt.tight_layout()
-        fig.savefig(output_dir / "ef_agreement_bland_altman.png", dpi=180, bbox_inches="tight")
-        plt.close(fig)
+        if config.plots == "on":
+            fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+            axes[0].scatter(true_valid, pred_valid, alpha=0.55, s=22)
+            axes[0].plot([0, 100], [0, 100], "k--", linewidth=1)
+            axes[0].set_xlim(0, 100)
+            axes[0].set_ylim(0, 100)
+            axes[0].set_xlabel("Clinical EF (%)")
+            axes[0].set_ylabel("Hard-mask Simpson EF (%)")
+            axes[0].set_title("EF agreement: predicted vs clinical")
+            axes[0].grid(alpha=0.25)
+            axes[1].scatter(mean_pair, diff_pair, alpha=0.55, s=22)
+            axes[1].axhline(bias, color="black", linestyle="--", label=f"Bias = {bias:.1f}")
+            axes[1].axhline(loa_low, color="red", linestyle=":", label=f"Lower 95% LoA = {loa_low:.1f}")
+            axes[1].axhline(loa_high, color="red", linestyle=":", label=f"Upper 95% LoA = {loa_high:.1f}")
+            axes[1].set_xlabel("Mean of clinical and predicted EF (%)")
+            axes[1].set_ylabel("Predicted − clinical EF (%)")
+            axes[1].set_title("Bland–Altman plot")
+            axes[1].legend(fontsize=8)
+            axes[1].grid(alpha=0.25)
+            plt.tight_layout()
+            fig.savefig(output_dir / "ef_agreement_bland_altman.png", dpi=180, bbox_inches="tight")
+            plt.close(fig)
         print(f"Bland–Altman bias: {bias:.2f} percentage points")
         print(f"95% limits of agreement: [{loa_low:.2f}, {loa_high:.2f}]")
 
@@ -156,125 +158,129 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
             y_true_cls, y_pred_cls, labels=[0, 1],
             target_names=["EF ≥ 50%", "EF < 50%"], zero_division=0,
         ))
-        cm = confusion_matrix(y_true_cls, y_pred_cls, labels=[0, 1])
-        fig, ax = plt.subplots(figsize=(5, 4))
-        im = ax.imshow(cm, cmap="Blues")
-        ax.set_xticks([0, 1], ["Pred ≥50%", "Pred <50%"])
-        ax.set_yticks([0, 1], ["True ≥50%", "True <50%"])
-        ax.set_title("Confusion matrix — task EF < 50%")
-        for (i, j), value in np.ndenumerate(cm):
-            ax.text(j, i, str(value), ha="center", va="center", fontsize=12)
-        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-        plt.tight_layout()
-        fig.savefig(output_dir / "hfre_task_confusion_matrix.png", dpi=180, bbox_inches="tight")
-        plt.close(fig)
+        if config.plots == "on":
+            cm = confusion_matrix(y_true_cls, y_pred_cls, labels=[0, 1])
+            fig, ax = plt.subplots(figsize=(5, 4))
+            im = ax.imshow(cm, cmap="Blues")
+            ax.set_xticks([0, 1], ["Pred ≥50%", "Pred <50%"])
+            ax.set_yticks([0, 1], ["True ≥50%", "True <50%"])
+            ax.set_title("Confusion matrix — task EF < 50%")
+            for (i, j), value in np.ndenumerate(cm):
+                ax.text(j, i, str(value), ha="center", va="center", fontsize=12)
+            fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            plt.tight_layout()
+            fig.savefig(output_dir / "hfre_task_confusion_matrix.png", dpi=180, bbox_inches="tight")
+            plt.close(fig)
         if len(np.unique(y_true_cls)) == 2:
             reduced_ef_score = config.task_ef_threshold - hard_pred[valid_cls]
             auc = roc_auc_score(y_true_cls, reduced_ef_score)
-            fpr, tpr, _ = roc_curve(y_true_cls, reduced_ef_score)
-            fig, ax = plt.subplots(figsize=(5, 4))
-            ax.plot(fpr, tpr, label=f"AUC = {auc:.3f}")
-            ax.plot([0, 1], [0, 1], "k--")
-            ax.set_xlabel("False positive rate")
-            ax.set_ylabel("True positive rate")
-            ax.set_title("ROC — task-defined EF < 50%")
-            ax.legend()
-            ax.grid(alpha=0.25)
-            plt.tight_layout()
-            fig.savefig(output_dir / "hfre_task_roc.png", dpi=180, bbox_inches="tight")
-            plt.close(fig)
+            if config.plots == "on":
+                fpr, tpr, _ = roc_curve(y_true_cls, reduced_ef_score)
+                fig, ax = plt.subplots(figsize=(5, 4))
+                ax.plot(fpr, tpr, label=f"AUC = {auc:.3f}")
+                ax.plot([0, 1], [0, 1], "k--")
+                ax.set_xlabel("False positive rate")
+                ax.set_ylabel("True positive rate")
+                ax.set_title("ROC — task-defined EF < 50%")
+                ax.legend()
+                ax.grid(alpha=0.25)
+                plt.tight_layout()
+                fig.savefig(output_dir / "hfre_task_roc.png", dpi=180, bbox_inches="tight")
+                plt.close(fig)
             classification_metrics["roc_auc"] = auc
             print("  ROC-AUC  :", f"{auc:.4f}")
         else:
-            print("  ROC-AUC not calculated: the test subset contains only one target class.")
+            print(f"  ROC-AUC not calculated: the {label} subset contains only one target class.")
     else:
         print("  No valid hard-mask EF estimates to classify.")
 
-    # Distribution plots for volumes and EF.
-    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-    axes[0].hist(test_results["hard_edv_px3"][np.isfinite(test_results["hard_edv_px3"])], bins=25)
-    axes[0].set_title("Estimated EDV")
-    axes[0].set_xlabel("pixel³ (relative)")
-    axes[1].hist(test_results["hard_esv_px3"][np.isfinite(test_results["hard_esv_px3"])], bins=25)
-    axes[1].set_title("Estimated ESV")
-    axes[1].set_xlabel("pixel³ (relative)")
-    axes[2].hist(hard_pred[np.isfinite(hard_pred)], bins=25)
-    axes[2].axvline(config.task_ef_threshold, color="red", linestyle="--", label="50% task cutoff")
-    axes[2].set_title("Hard-mask Simpson EF")
-    axes[2].set_xlabel("EF (%)")
-    axes[2].legend()
-    for ax in axes:
-        ax.grid(alpha=0.2)
-    plt.tight_layout()
-    fig.savefig(output_dir / "volume_ef_distributions.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
+    if config.plots == "on":
+        # Distribution plots for volumes and EF.
+        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+        axes[0].hist(test_results["hard_edv_px3"][np.isfinite(test_results["hard_edv_px3"])], bins=25)
+        axes[0].set_title("Estimated EDV")
+        axes[0].set_xlabel("pixel³ (relative)")
+        axes[1].hist(test_results["hard_esv_px3"][np.isfinite(test_results["hard_esv_px3"])], bins=25)
+        axes[1].set_title("Estimated ESV")
+        axes[1].set_xlabel("pixel³ (relative)")
+        axes[2].hist(hard_pred[np.isfinite(hard_pred)], bins=25)
+        axes[2].axvline(config.task_ef_threshold, color="red", linestyle="--", label="50% task cutoff")
+        axes[2].set_title("Hard-mask Simpson EF")
+        axes[2].set_xlabel("EF (%)")
+        axes[2].legend()
+        for ax in axes:
+            ax.grid(alpha=0.2)
+        plt.tight_layout()
+        fig.savefig(output_dir / "volume_ef_distributions.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
 
-    # Show/save the same five held-out examples with reference and predicted contours.
-    n_show = min(5, len(test_ds))
-    fig, axes = plt.subplots(n_show, 4, figsize=(14, 3.2 * n_show))
-    if n_show == 1:
-        axes = axes.reshape(1, -1)
-    for index in range(n_show):
-        ed_img = test_results["images"][index, 0]
-        es_img = test_results["images"][index, 1]
-        ed_gt = test_results["masks_true"][index, 0]
-        es_gt = test_results["masks_true"][index, 1]
-        ed_pr = test_results["masks_pred"][index, 0]
-        es_pr = test_results["masks_pred"][index, 1]
-        axes[index, 0].imshow(ed_img, cmap="gray")
-        axes[index, 0].contour(ed_gt, levels=[0.5], colors=["lime"], linewidths=1.4)
-        axes[index, 0].set_title("ED frame + reference contour")
-        axes[index, 1].imshow(ed_img, cmap="gray")
-        axes[index, 1].contour(ed_pr, levels=[0.5], colors=["red"], linewidths=1.4)
-        axes[index, 1].set_title("ED frame + predicted contour")
-        axes[index, 2].imshow(es_img, cmap="gray")
-        axes[index, 2].contour(es_gt, levels=[0.5], colors=["lime"], linewidths=1.4)
-        axes[index, 2].set_title("ES frame + reference contour")
-        axes[index, 3].imshow(es_img, cmap="gray")
-        axes[index, 3].contour(es_pr, levels=[0.5], colors=["red"], linewidths=1.4)
-        axes[index, 3].set_title("ES frame + predicted contour")
-        for ax in axes[index]:
+    if config.plots == "on" and config.max_plot_examples > 0:
+        # Show a bounded selection with reference and predicted contours.
+        n_show = min(config.max_plot_examples, len(test_ds))
+        fig, axes = plt.subplots(n_show, 4, figsize=(14, 3.2 * n_show))
+        if n_show == 1:
+            axes = axes.reshape(1, -1)
+        for index in range(n_show):
+            ed_img = test_results["images"][index, 0]
+            es_img = test_results["images"][index, 1]
+            ed_gt = test_results["masks_true"][index, 0]
+            es_gt = test_results["masks_true"][index, 1]
+            ed_pr = test_results["masks_pred"][index, 0]
+            es_pr = test_results["masks_pred"][index, 1]
+            axes[index, 0].imshow(ed_img, cmap="gray")
+            axes[index, 0].contour(ed_gt, levels=[0.5], colors=["lime"], linewidths=1.4)
+            axes[index, 0].set_title("ED frame + reference contour")
+            axes[index, 1].imshow(ed_img, cmap="gray")
+            axes[index, 1].contour(ed_pr, levels=[0.5], colors=["red"], linewidths=1.4)
+            axes[index, 1].set_title("ED frame + predicted contour")
+            axes[index, 2].imshow(es_img, cmap="gray")
+            axes[index, 2].contour(es_gt, levels=[0.5], colors=["lime"], linewidths=1.4)
+            axes[index, 2].set_title("ES frame + reference contour")
+            axes[index, 3].imshow(es_img, cmap="gray")
+            axes[index, 3].contour(es_pr, levels=[0.5], colors=["red"], linewidths=1.4)
+            axes[index, 3].set_title("ES frame + predicted contour")
+            for ax in axes[index]:
+                ax.axis("off")
+            ef_h = test_results["hard_ef"][index]
+            ef_h_txt = f"{ef_h:.1f}%" if np.isfinite(ef_h) else "N/A"
+            axes[index, 0].set_ylabel(
+                f"Study {index + 1}\nClinical EF {test_results['clinical_ef'][index]:.1f}%\n"
+                f"Soft EF {test_results['soft_ef'][index]:.1f}% | Hard EF {ef_h_txt}",
+                rotation=0, labelpad=95, va="center", fontsize=9,
+            )
+        fig.suptitle(f"{label.capitalize()} examples: LV segmentation at ED and ES", y=1.002, fontsize=14)
+        plt.tight_layout()
+        fig.savefig(output_dir / f"five_{label}_segmentation_examples.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
+
+        # Predicted disc geometry for one held-out case.
+        case_idx = 0
+        fig, axes = plt.subplots(1, 2, figsize=(9, 4))
+        axes[0].imshow(test_results["images"][case_idx, 0], cmap="gray")
+        axes[0].contour(test_results["masks_pred"][case_idx, 0], levels=[0.5], colors=["red"], linewidths=1.5)
+        axes[0].set_title("Predicted ED LV mask")
+        axes[1].imshow(test_results["images"][case_idx, 1], cmap="gray")
+        axes[1].contour(test_results["masks_pred"][case_idx, 1], levels=[0.5], colors=["red"], linewidths=1.5)
+        axes[1].set_title("Predicted ES LV mask")
+        for ax in axes:
             ax.axis("off")
-        ef_h = test_results["hard_ef"][index]
-        ef_h_txt = f"{ef_h:.1f}%" if np.isfinite(ef_h) else "N/A"
-        axes[index, 0].set_ylabel(
-            f"Study {index + 1}\nClinical EF {test_results['clinical_ef'][index]:.1f}%\n"
-            f"Soft EF {test_results['soft_ef'][index]:.1f}% | Hard EF {ef_h_txt}",
-            rotation=0, labelpad=95, va="center", fontsize=9,
-        )
-    fig.suptitle("Five held-out test examples: LV segmentation at ED and ES", y=1.002, fontsize=14)
-    plt.tight_layout()
-    fig.savefig(output_dir / "five_test_segmentation_examples.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
+        plt.tight_layout()
+        fig.savefig(output_dir / "predicted_ed_es_masks.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
 
-    # Predicted disc geometry for one held-out case.
-    case_idx = 0
-    fig, axes = plt.subplots(1, 2, figsize=(9, 4))
-    axes[0].imshow(test_results["images"][case_idx, 0], cmap="gray")
-    axes[0].contour(test_results["masks_pred"][case_idx, 0], levels=[0.5], colors=["red"], linewidths=1.5)
-    axes[0].set_title("Predicted ED LV mask")
-    axes[1].imshow(test_results["images"][case_idx, 1], cmap="gray")
-    axes[1].contour(test_results["masks_pred"][case_idx, 1], levels=[0.5], colors=["red"], linewidths=1.5)
-    axes[1].set_title("Predicted ES LV mask")
-    for ax in axes:
-        ax.axis("off")
-    plt.tight_layout()
-    fig.savefig(output_dir / "predicted_ed_es_masks.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
-
-    fig, ax = plt.subplots(figsize=(9, 4))
-    x = np.arange(1, config.simpson_discs + 1)
-    ax.plot(x, test_results["ed_widths"][case_idx], marker="o", label="ED short-axis widths")
-    ax.plot(x, test_results["es_widths"][case_idx], marker="s", label="ES short-axis widths")
-    ax.set_xlabel("Disc index (apex → base)")
-    ax.set_ylabel("Width (pixels)")
-    ax.set_title(f"{config.simpson_discs} short-axis diameters used in Simpson volume estimation")
-    ax.legend()
-    ax.grid(alpha=0.25)
-    plt.tight_layout()
-    fig.savefig(output_dir / "simpson_disc_widths.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
-    print("Displayed", n_show, "test studies and plotted their", config.simpson_discs, "disc ED/ES diameter profiles.")
+        fig, ax = plt.subplots(figsize=(9, 4))
+        x = np.arange(1, config.simpson_discs + 1)
+        ax.plot(x, test_results["ed_widths"][case_idx], marker="o", label="ED short-axis widths")
+        ax.plot(x, test_results["es_widths"][case_idx], marker="s", label="ES short-axis widths")
+        ax.set_xlabel("Disc index (apex → base)")
+        ax.set_ylabel("Width (pixels)")
+        ax.set_title(f"{config.simpson_discs} short-axis diameters used in Simpson volume estimation")
+        ax.legend()
+        ax.grid(alpha=0.25)
+        plt.tight_layout()
+        fig.savefig(output_dir / "simpson_disc_widths.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
+        print("Displayed", n_show, label, "studies and plotted their", config.simpson_discs, "disc ED/ES diameter profiles.")
 
     return {
         "test_results": test_results,
@@ -303,25 +309,27 @@ def save_run_summary(model, model_source, prepared, best_val, metrics, device, c
 
     test_results = metrics["test_results"]
     valid_hard = metrics["valid_hard"]
+    label = "Validation" if config.validation_only else "Test"
+    evaluated_split = "val" if config.validation_only else "test"
     summary_lines = [
         "EchoNet-Dynamic LV segmentation / EF experiment summary",
         f"Device: {device}",
         f"Model provenance: {model_source}",
         "Usable studies: "
-        f"train={len(prepared['train']['ef'])}, val={len(prepared['val']['ef'])}, test={len(prepared['test']['ef'])}",
+        f"train={len(prepared['train']['ef'])}, val={len(prepared['val']['ef'])}" + ("; test untouched" if config.validation_only else f", test={len(prepared[evaluated_split]['ef'])}"),
         f"Best validation combined loss: {best_val:.6f}",
-        f"Test global Dice: {metrics['seg_dice']:.6f}",
-        f"Test global IoU: {metrics['seg_iou']:.6f}",
-        f"Test per-frame Dice: {metrics['mean_per_frame_dice']:.6f} ± {metrics['std_per_frame_dice']:.6f}",
-        f"Test per-frame IoU: {metrics['mean_per_frame_iou']:.6f} ± {metrics['std_per_frame_iou']:.6f}",
-        f"Test soft-mask EF MAE (pp): {metrics['soft_ef_mae']:.4f}",
-        f"Test hard-mask EF valid count: {int(valid_hard.sum())}/{len(prepared['test']['ef'])}",
+        f"{label} global Dice: {metrics['seg_dice']:.6f}",
+        f"{label} global IoU: {metrics['seg_iou']:.6f}",
+        f"{label} per-frame Dice: {metrics['mean_per_frame_dice']:.6f} ± {metrics['std_per_frame_dice']:.6f}",
+        f"{label} per-frame IoU: {metrics['mean_per_frame_iou']:.6f} ± {metrics['std_per_frame_iou']:.6f}",
+        f"{label} soft-mask EF MAE (pp): {metrics['soft_ef_mae']:.4f}",
+        f"{label} hard-mask EF valid count: {int(valid_hard.sum())}/{len(prepared[evaluated_split]['ef'])}",
         f"Task EF threshold: EF < {config.task_ef_threshold:.1f}%",
         f"EF method: single-view {config.simpson_discs}-disc Simpson approximation from predicted binary LV masks",
         "EDV/ESV units: pixel^3 relative units (no physical pixel spacing in this dataset release)",
     ]
     if valid_hard.sum() > 0:
-        summary_lines.append(f"Test hard-mask EF MAE (pp): {metrics['hard_ef_mae']:.4f}")
+        summary_lines.append(f"{label} hard-mask EF MAE (pp): {metrics['hard_ef_mae']:.4f}")
     summary_path = output_dir / "run_summary.txt"
     summary_path.write_text("\n".join(summary_lines), encoding="utf-8")
     print("\n" + "\n".join(summary_lines))
@@ -334,9 +342,12 @@ def save_run_summary(model, model_source, prepared, best_val, metrics, device, c
 
 
 def save_all_evaluation_artifacts(model, history, prepared, test_loader, test_ds, device, config):
-    save_training_plots(history, config.resolved_output_dir)
-    save_reference_simpson_demo(prepared, config.simpson_discs, config.resolved_output_dir)
+    if config.plots == "on":
+        save_training_plots(history, config.resolved_output_dir)
+        if config.max_plot_examples > 0:
+            save_reference_simpson_demo(prepared, config.simpson_discs, config.resolved_output_dir)
     metrics = evaluate_test_split(model, test_loader, test_ds, device, config)
-    save_pipeline_flowchart(config.resolved_output_dir)
+    if config.plots == "on":
+        save_pipeline_flowchart(config.resolved_output_dir)
     return metrics
 

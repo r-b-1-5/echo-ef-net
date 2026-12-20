@@ -10,8 +10,52 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from ..progress import progress
+
 from .sources import (find_column, get_ef_label, locate_dataset_root, normalize_stem,
                       read_gray_frame, trace_polygon_mask, trace_rows_to_array)
+
+
+def prepare_study(key, row, video_map, frame_groups, image_size, ef_col, edv_col, esv_col):
+    """Run the same eligibility and frame selection for training and inspection."""
+    if key not in video_map:
+        return None, "video_missing"
+    frame_groups = frame_groups
+    if len(frame_groups) < 2:
+        return None, "fewer_than_two_traced_frames"
+    ef = get_ef_label(row, ef_col, edv_col, esv_col)
+    if not np.isfinite(ef):
+        return None, "missing_EF_label"
+
+    cap = cv2.VideoCapture(str(video_map[key]))
+    candidates = []
+    try:
+        for frame_index, trace_array in frame_groups:
+            gray = read_gray_frame(cap, frame_index, image_size)
+            if gray is None:
+                continue
+            orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            raw_mask = trace_polygon_mask(trace_array, orig_h, orig_w)
+            if raw_mask is None:
+                continue
+            if raw_mask.shape != (image_size, image_size):
+                raw_mask = cv2.resize(raw_mask, (image_size, image_size), interpolation=cv2.INTER_NEAREST)
+            area = int(raw_mask.sum())
+            if area > 0:
+                candidates.append((area, frame_index, gray, raw_mask, trace_array))
+    finally:
+        cap.release()
+
+    if len(candidates) < 2:
+        return None, "could_not_decode_two_annotated_frames"
+    candidates.sort(key=lambda item: item[0])
+    es = candidates[0]
+    ed = candidates[-1]
+    if ed[1] == es[1]:
+        return None, "same_ED_ES_frame"
+
+    return (ed, es, ef), None
 
 
 def prepare_splits(config) -> Dict[str, dict]:
@@ -27,11 +71,13 @@ def prepare_splits(config) -> Dict[str, dict]:
     print("\nFileList.csv inspection")
     print("  Shape   :", filelist_df.shape)
     print("  Columns :", filelist_df.columns.tolist())
-    print(filelist_df.head(5).to_string(index=False))
+    if not config.validation_only:
+        print(filelist_df.head(5).to_string(index=False))
     print("\nVolumeTracings.csv inspection")
     print("  Shape   :", traces_df.shape)
     print("  Columns :", traces_df.columns.tolist())
-    print(traces_df.head(8).to_string(index=False))
+    if not config.validation_only:
+        print(traces_df.head(8).to_string(index=False))
 
     file_col = find_column(filelist_df, ["FileName", "filename", "video", "video_name"])
     split_col = find_column(filelist_df, ["Split", "split"])
@@ -64,6 +110,15 @@ def prepare_splits(config) -> Dict[str, dict]:
     filelist_df["_split"] = (
         filelist_df[split_col].astype(str).str.strip().str.upper().map(split_aliases)
     )
+    if config.validation_only:
+        split_counts = filelist_df.groupby("_key")["_split"].nunique()
+        if (split_counts > 1).any():
+            raise ValueError("A study ID appears in multiple official splits; validation-only isolation cannot be guaranteed.")
+        filelist_df = filelist_df[filelist_df["_split"].isin(["train", "val"])].copy()
+        allowed_keys = set(filelist_df["_key"])
+        traces_df = traces_df[traces_df[trace_file_col].astype(str).map(normalize_stem).isin(allowed_keys)].copy()
+        print("Validation-only: test studies excluded from preparation and evaluation.")
+    active_splits = ["train", "val"] if config.validation_only else ["train", "val", "test"]
     print("Original split values:", sorted(filelist_df[split_col].astype(str).str.strip().unique().tolist()))
     print("\nRows by recognized official split:")
     print(filelist_df["_split"].value_counts(dropna=False).to_string())
@@ -77,6 +132,7 @@ def prepare_splits(config) -> Dict[str, dict]:
     video_paths = sorted(
         path for path in video_dir.rglob("*")
         if path.is_file() and path.suffix.lower() in {".avi", ".mp4"}
+        and (not config.validation_only or path.stem in allowed_keys)
     )
     video_map = {}
     for path in video_paths:
@@ -127,7 +183,7 @@ def prepare_splits(config) -> Dict[str, dict]:
         "  Trace frames:",
         sorted(traces_df.loc[traces_df["_key"] == inspect_key, "_frame"].dropna().astype(int).unique().tolist()),
     )
-    if ret:
+    if ret and config.plots == "on" and config.max_plot_examples > 0:
         fig, ax = plt.subplots(figsize=(4, 4))
         if inspect_frame.ndim == 3:
             inspect_gray = cv2.cvtColor(inspect_frame, cv2.COLOR_BGR2GRAY)
@@ -145,7 +201,7 @@ def prepare_splits(config) -> Dict[str, dict]:
         "test": config.test_limit,
     }
     selected_rows = {}
-    for split_name in ["train", "val", "test"]:
+    for split_name in active_splits:
         split_rows = filelist_df[filelist_df["_split"] == split_name].copy()
         limit = split_limits[split_name]
         if limit is not None:
@@ -159,10 +215,10 @@ def prepare_splits(config) -> Dict[str, dict]:
             f"{int((filelist_df['_split'] == split_name).sum()):,} official rows"
         )
 
-    if any(len(selected_rows[name]) == 0 for name in ["train", "val", "test"]):
+    if any(len(selected_rows[name]) == 0 for name in active_splits):
         raise ValueError(
-            "Train, validation, and test splits must all contain at least one selected study. "
-            "Set train/val/test limits appropriately."
+            "Each active split must contain at least one selected study. "
+            "Set split limits appropriately."
         )
 
     trace_groups = defaultdict(list)
@@ -173,63 +229,20 @@ def prepare_splits(config) -> Dict[str, dict]:
 
     prepared = {
         split: {"images": [], "masks": [], "ef": [], "meta": []}
-        for split in ["train", "val", "test"]
+        for split in active_splits
     }
-    skip_reasons = defaultdict(int)
+    skip_reasons = {name: defaultdict(int) for name in active_splits}
 
-    for split_name in ["train", "val", "test"]:
+    for split_name in active_splits:
         rows = selected_rows[split_name]
         print(f"\nPreparing {split_name.upper()} split ({len(rows):,} requested studies)...")
-        for row_idx, (_, row) in enumerate(rows.iterrows(), start=1):
+        for row_idx, (_, row) in enumerate(progress(rows.iterrows(), config.progress, total=len(rows), desc=f"Prepare {split_name}", leave=False), start=1):
             key = row["_key"]
-            if key not in video_map:
-                skip_reasons["video_missing"] += 1
+            result, reason = prepare_study(key, row, video_map, trace_groups.get(key, []), config.image_size, ef_col, edv_col, esv_col)
+            if reason:
+                skip_reasons[split_name][reason] += 1
                 continue
-            frame_groups = trace_groups.get(key, [])
-            if len(frame_groups) < 2:
-                skip_reasons["fewer_than_two_traced_frames"] += 1
-                continue
-            ef = get_ef_label(row, ef_col, edv_col, esv_col)
-            if not np.isfinite(ef):
-                skip_reasons["missing_EF_label"] += 1
-                continue
-
-            cap = cv2.VideoCapture(str(video_map[key]))
-            candidates = []
-            try:
-                for frame_index, trace_array in frame_groups:
-                    gray = read_gray_frame(cap, frame_index, config.image_size)
-                    if gray is None:
-                        continue
-                    # Coordinates in the release correspond to the standardized frame grid.
-                    # Use the original video frame shape before resize if it is not 112×112.
-                    # EchoNet-Dynamic is normally 112×112; for nonstandard mirrors we resize
-                    # the mask to the model grid after rasterizing at the original dimensions.
-                    orig_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                    orig_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-                    raw_mask = trace_polygon_mask(trace_array, orig_h, orig_w)
-                    if raw_mask is None:
-                        continue
-                    if raw_mask.shape != (config.image_size, config.image_size):
-                        raw_mask = cv2.resize(
-                            raw_mask, (config.image_size, config.image_size),
-                            interpolation=cv2.INTER_NEAREST,
-                        )
-                    area = int(raw_mask.sum())
-                    if area > 0:
-                        candidates.append((area, frame_index, gray, raw_mask, trace_array))
-            finally:
-                cap.release()
-
-            if len(candidates) < 2:
-                skip_reasons["could_not_decode_two_annotated_frames"] += 1
-                continue
-            candidates.sort(key=lambda item: item[0])
-            es = candidates[0]
-            ed = candidates[-1]
-            if ed[1] == es[1]:
-                skip_reasons["same_ED_ES_frame"] += 1
-                continue
+            ed, es, ef = result
 
             image_pair = np.stack([ed[2], es[2]], axis=0).astype(np.uint8)
             mask_pair = np.stack([ed[3], es[3]], axis=0).astype(np.uint8)
@@ -261,14 +274,14 @@ def prepare_splits(config) -> Dict[str, dict]:
             f"{len(prepared[split_name]['images']):,} paired studies ready"
         )
 
-    print("\nPreprocessing skip-reason counts:")
-    if skip_reasons:
-        for reason, count in sorted(skip_reasons.items()):
-            print(f"  {reason}: {count:,}")
-    else:
-        print("  No skipped studies.")
+    print("\nPreprocessing summary by official split:")
+    for split_name in active_splits:
+        reasons = skip_reasons[split_name]
+        print(f"  {split_name}: selected={len(selected_rows[split_name])}, usable={len(prepared[split_name]['ef'])}, skipped={sum(reasons.values())}")
+        for reason, count in sorted(reasons.items()):
+            print(f"    {reason}: {count}")
 
-    for split_name in ["train", "val", "test"]:
+    for split_name in active_splits:
         count = len(prepared[split_name]["images"])
         if count == 0:
             raise RuntimeError(f"No usable studies in {split_name}. Check annotations and video paths.")
@@ -284,7 +297,7 @@ def prepare_splits(config) -> Dict[str, dict]:
         )
 
     print("\nFinal usable study totals (after missing-file/trace filtering):")
-    for split_name in ["train", "val", "test"]:
+    for split_name in active_splits:
         print(f"  {split_name.upper():5s}: {len(prepared[split_name]['ef']):,}")
     return prepared
 

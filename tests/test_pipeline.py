@@ -90,5 +90,65 @@ class PipelineTests(unittest.TestCase):
             self.assertIn('Test hard-mask EF valid count: 2/2', summary)
 
 
+    def test_validation_only_does_not_open_test_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            videos = root / "Videos"
+            videos.mkdir(parents=True)
+            rows, traces = [], []
+            # Put test first to catch unfiltered example-video inspection.
+            for name, split in [("test_first", "TEST"), ("train", "TRAIN"), ("val", "VAL")]:
+                rows.append([name + ".avi", split, 55])
+                writer = cv2.VideoWriter(str(videos / (name + ".avi")),
+                                         cv2.VideoWriter_fourcc(*"MJPG"), 5, (32, 32))
+                self.assertTrue(writer.isOpened())
+                for brightness in (100, 150):
+                    writer.write(np.full((32, 32, 3), brightness, dtype=np.uint8))
+                writer.release()
+                for frame, left, right in [(0, 5, 26), (1, 10, 21)]:
+                    traces.append([name + ".avi", frame, 16, 4, 16, 27])
+                    for y in (8, 12, 16, 20, 24):
+                        traces.append([name + ".avi", frame, left, y, right, y])
+            for filename, header, data in [
+                ("FileList.csv", ["FileName", "Split", "EF"], rows),
+                ("VolumeTracings.csv", ["FileName", "Frame", "X1", "Y1", "X2", "Y2"], traces),
+            ]:
+                with (root / filename).open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(header)
+                    writer.writerows(data)
+            output = Path(tmp) / "output"
+            real_capture = cv2.VideoCapture
+            opened = []
+            def capture(path, *args, **kwargs):
+                opened.append(Path(path).stem)
+                return real_capture(path, *args, **kwargs)
+            with patch.object(cv2, "VideoCapture", side_effect=capture), patch.object(
+                entrypoint, "build_model", side_effect=lambda device, image_size, **kwargs:
+                (TinyModel().to(device), {"architecture": "local_unet", "source": "test", "revision": None})
+            ):
+                entrypoint.main(["--data-root", str(root), "--output-dir", str(output),
+                                 "--image-size", "32", "--epochs", "1", "--batch-size", "1",
+                                 "--simpson-discs", "10", "--disable-amp", "--validation-only",
+                                 "--plots", "off", "--progress", "off"])
+            self.assertTrue(opened)
+            self.assertNotIn("test_first", opened)
+            self.assertTrue((output / "validation_predictions.csv").is_file())
+            self.assertFalse(any("test" in p.name.lower() for p in output.iterdir()))
+            with (output / "validation_predictions.csv").open(newline="", encoding="utf-8") as stream:
+                predictions = list(csv.DictReader(stream))
+            self.assertEqual([row["key"] for row in predictions], ["val"])
+            summary = (output / "run_summary.txt").read_text(encoding="utf-8")
+            self.assertIn("Validation hard-mask EF valid count", summary)
+            with (root / "FileList.csv").open("a", newline="", encoding="utf-8") as stream:
+                csv.writer(stream).writerow(["test_first.avi", "TRAIN", 55])
+            opened.clear()
+            with patch.object(cv2, "VideoCapture", side_effect=capture):
+                with self.assertRaisesRegex(ValueError, "multiple official splits"):
+                    entrypoint.main(["--data-root", str(root), "--output-dir", str(output),
+                                     "--validation-only", "--plots", "off"])
+            self.assertFalse(opened)
+
+
 if __name__ == '__main__':
     unittest.main()

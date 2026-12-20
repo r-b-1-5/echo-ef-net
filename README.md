@@ -91,7 +91,7 @@ The default is the local U-Net. Select `--architecture milesial_unet --model-rep
 Ensure the EchoNet-Dynamic dataset is in the expected layout, then run:
 
 ```bash
-python -m src.train
+python -m src.train --config configs/full.json
 ```
 
 This starts preprocessing, model construction, training, best-checkpoint restoration, held-out test evaluation, and artifact generation.
@@ -107,7 +107,7 @@ python -m src.train --data-root /path/to/echonet-dynamic --output-dir ./echonet_
 Before a full experiment, run a reduced experiment:
 
 ```bash
-python -m src.train --epochs 2 --train-limit 120 --val-limit 30 --test-limit 15
+python -m src.train --config configs/kaggle_smoke.json --data-root /path/to/echonet-dynamic --output-dir ./echonet_pilot
 ```
 
 This smoke run checks the pipeline; it is not a performance benchmark.
@@ -118,7 +118,7 @@ Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) 
 
 Run the cells in order. The bounded default uses `configs/kaggle_smoke.json`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase limits in a committed config if a split has no usable records.
 
-The smoke run evaluates part of the official test split; inspecting results can compromise its independence for final evaluation. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory. Save the notebook version with outputs and retain both directories. Hosted execution has not been verified.
+The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory; that run evaluates the official test split. Save the notebook version with outputs and retain both directories. Hosted execution has not been verified.
 
 The bounded wrapper can also be run directly:
 
@@ -126,11 +126,23 @@ The bounded wrapper can also be run directly:
 python -m scripts.kaggle_smoke --data-root /path/to/echonet --dataset-version "dataset slug and exact version" --output-dir /path/to/new/output
 ```
 
+### Trace one study
+
+Use a training or validation study during development:
+
+```bash
+python -m src.trace_subject --data-root /path/to/echonet --study-id STUDY_ID --output-dir ./study_trace
+```
+
+The trace uses the training preprocessing and writes `trace.json` and, for a usable pair, `overlay.png`. Add `--image-size` if the run used a nondefault size, and optionally `--predictions-csv /path/to/validation_predictions.csv` to check saved results against the split and frame selection. A missing prediction does not establish that the study was excluded from a previous run. The Kaggle wrapper is [`notebooks/02_kaggle_trace_subject.ipynb`](notebooks/02_kaggle_trace_subject.ipynb).
+
 ## Configuration
 
-The main defaults match the original notebook and are defined in `src/config.py`. Pass `--config configs/kaggle_smoke.json` or `--config configs/full.json` to `python -m src.train`; these JSON objects override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Paths are supplied separately through `--data-root` and `--output-dir`. The empty full config uses all defaults and all official split rows. Unknown keys and some invalid values are rejected.
+The main defaults match the original notebook and are defined in `src/config.py`. Edit or copy `configs/kaggle_smoke.json` for a bounded train/validation run and `configs/full.json` for a full local or Kaggle run. Both expose the training settings; JSON values override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Null paths use automatic discovery and the default output directory; supply environment-specific paths through `--data-root` and `--output-dir`. Null limits use all rows in the corresponding official split. Unknown keys and some invalid values are rejected.
 
 Run `python -m src.train --help` for all options and defaults.
+
+Use `--validation-only` for a train/validation development run, `--progress auto|on|off` to control progress bars, `--plots off` to suppress figures, and `--max-plot-examples N` to bound study examples. Summaries, predictions and checkpoints are still saved with plots disabled. Auto progress hides bars when output is redirected.
 
 ## Code organization
 
@@ -143,14 +155,15 @@ entry point and `src/config.py` owns the defaults. The previous `src.dataset`,
 exports. Focused regression tests live in `tests/` and run with
 `python -m unittest discover -s tests`.
 
-A bounded CPU pilot of the updated entry point completed with the local U-Net
-on synthetic videos, including a seven-disc hard-mask check. See the [pilot
-record](docs/development/session_logs/2026-12-19-review-fixes-pilot.md) for
-settings, results, and limitations.
+Bounded CPU runs on synthetic videos have exercised the local U-Net and an actual
+Milesial checkout, including checkpoint restoration and a seven-disc hard-mask
+check. See the [verification record](docs/development/session_logs/2026-12-20-config-external-unet-pilot.md)
+for settings, artifacts, and limitations. No hosted Kaggle run or new real-data
+evaluation has been performed.
 
 ## Outputs
 
-The output directory contains the best checkpoint and state dictionary, `test_predictions.csv`, `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes.
+The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run.
 
 ## Reference results 
 

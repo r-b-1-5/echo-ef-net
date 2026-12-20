@@ -38,7 +38,7 @@ def print_environment(config, device: torch.device) -> None:
     print("\nSplit customization:")
     print(f"  Train studies requested: {config.train_limit if config.train_limit is not None else 'ALL'}")
     print(f"  Val studies requested  : {config.val_limit if config.val_limit is not None else 'ALL'}")
-    print(f"  Test studies requested : {config.test_limit if config.test_limit is not None else 'ALL'}")
+    print(f"  Test studies requested : {'NONE (validation-only)' if config.validation_only else (config.test_limit if config.test_limit is not None else 'ALL')}")
 
 
 def save_training_pair_example(dataset, output_dir: Path) -> None:
