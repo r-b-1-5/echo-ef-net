@@ -1,5 +1,6 @@
 """Check the Kaggle wrapper's split policy without invoking hosted services."""
 import csv
+import json
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,28 @@ class StopBeforeTraining(Exception):
 
 
 class KaggleWrapperTests(unittest.TestCase):
+    def test_notebook_settings_generate_configs_with_overrides(self):
+        notebook = json.loads(Path("notebooks/01_kaggle_training.ipynb").read_text(encoding="utf-8"))
+        cell = next("".join(c["source"]) for c in notebook["cells"]
+                    if c["cell_type"] == "code" and "SMOKE_OVERRIDES =" in "".join(c["source"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cell = cell.replace('/kaggle/working/echo_ef_', str(root / 'echo_ef_').replace('\\', '/'))
+            cell = cell.replace("'batch_size': 4", "'batch_size': 2", 1)
+            cell = cell.replace("'train_limit': 16", "'train_limit': None", 1)
+            scope = {"SMOKE_CONFIG": Path("configs/kaggle_smoke.json"),
+                     "FULL_CONFIG": Path("configs/full.json"), "DATA_ROOT": root / "data",
+                     "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path}
+            exec(compile(cell, "notebook settings", "exec"), scope)
+            smoke = json.loads(scope["SMOKE_RUN_CONFIG"].read_text(encoding="utf-8"))
+            self.assertEqual(smoke["batch_size"], 2)
+            self.assertIsNone(smoke["train_limit"])
+            resolved = kaggle_smoke.config_from_args(["--config", str(scope["SMOKE_RUN_CONFIG"]), "--validation-only"])
+            self.assertEqual(resolved.batch_size, 2)
+            self.assertIsNone(resolved.train_limit)
+            self.assertTrue(resolved.validation_only)
+            self.assertTrue(scope["FULL_RUN_CONFIG"].is_file())
+
     def test_smoke_forces_validation_only_and_full_requires_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"
