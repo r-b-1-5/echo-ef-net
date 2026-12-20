@@ -1,10 +1,13 @@
 # EchoNet-Dynamic: Left Ventricular Segmentation and Ejection Fraction Estimation
 
-A project that uses a U-Net to segment the left-ventricular (LV) cavity in paired end-diastolic (ED) and end-systolic (ES) echocardiography frames from **EchoNet-Dynamic**, then estimates ejection fraction (EF) from the predicted masks using a single-view Simpson approximation with 20 discs by default.
+A project to estimate left-ventricular ejection fraction (EF) from **EchoNet-Dynamic** echocardiograms using two methods.
+
+1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net is implemented. U-Net++ and nnU-Net are planned.
+2. **Spatiotemporal EF.** Explore convolutional spatial features with an LSTM or bidirectional LSTM (BiLSTM) for temporal analysis. The model and input design are open.
 
 > **Research use only.** This implementation is an experimental reproduction of a notebook workflow. It is not a clinically validated tool and must not be used for diagnosis or treatment decisions.
 
-See [methodology.md](methodology.md) for the method and limitations.
+See [methodology.md](methodology.md) for the methods and limitations. The run commands below exercise the implemented segmentation workflow.
 
 ## Dataset
 
@@ -120,7 +123,7 @@ Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the noteb
 
 The bounded default uses `configs/kaggle_smoke.json`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
 
-The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted execution has not been verified.
+The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. A hosted run is documented in [results](docs/results.md#kaggle-u-net-held-out-test--2026-12-20).
 
 The bounded wrapper can also be run directly:
 
@@ -160,33 +163,15 @@ exports. Focused regression tests live in `tests/` and run with
 Bounded CPU runs on synthetic videos have exercised the local U-Net and an actual
 Milesial checkout, including checkpoint restoration and a seven-disc hard-mask
 check. See the [verification record](docs/development/session_logs/2026-12-20-config-external-unet-pilot.md)
-for settings, artifacts, and limitations. No hosted Kaggle run or new real-data
-evaluation has been performed.
+for settings, artifacts, and limitations. The [Kaggle run record](docs/results.md#kaggle-u-net-held-out-test--2026-12-20) reports held-out results from the saved notebook output.
 
 ## Outputs
 
 The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run.
 
-## Reference results 
+## Results
 
-The table below records the reported test metrics from an earlier run of `revised-unet.ipynb`. The notebook and its run artifacts are unavailable in this checkout.
-
-The saved run reports 7,460 usable training studies, 1,288 validation studies, and 1,276 test studies. The number of valid hard-mask EF estimates is unavailable.
-
-| Metric | Recorded result |
-|---|---:|
-| Test global foreground Dice | `0.9305` |
-| Test global foreground IoU | `0.8700` |
-| Mean per-frame Dice | `0.9253 ± 0.0396` |
-| Mean per-frame IoU | `0.8632 ± 0.0634` |
-| Soft-mask Simpson EF MAE | `4.55` percentage points |
-| Hard-mask Simpson EF MAE | `4.54` percentage points |
-| Hard-mask Simpson EF RMSE | `6.31` percentage points |
-| Threshold-task accuracy (`EF < 50%`) | `0.8942` |
-| Threshold-task F1 score (`EF < 50%`) | `0.7627` |
-| Threshold-task ROC-AUC | `0.9449` |
-
-These values describe the notebook's saved test evaluation and should not be interpreted as a guarantee that a new run will produce identical results. Hardware, dependency versions, model source, and execution conditions can affect reproducibility.
+See [results by method](docs/results.md) for the historical U-Net baseline, current evidence, and [where to place Kaggle exports](docs/results.md#import-a-kaggle-run). The [method expansion plan](docs/development/implementation_plan.md#proposed-method-expansion) describes how to add segmentation variants and a video workflow.
 
 ## References and acknowledgements
 

@@ -1,6 +1,6 @@
 # Echo-EF-Net implementation plan
 
-**Status** · Implemented; synthetic verification and remaining limits are recorded in the [session log](session_logs/2026-12-20-trace-diagnostics-validation-pilot.md).
+The tracing and Kaggle workflow below is implemented. Synthetic verification and remaining limits are recorded in the [session log](session_logs/2026-12-20-trace-diagnostics-validation-pilot.md). The method expansion is proposed.
 
 ## Scope
 
@@ -66,3 +66,18 @@ training. Preserve the scientific and data-handling conventions in
   data and hosted runtime are available, run the bounded Kaggle check and inspect
   its artifacts. Follow the real-data reporting requirements in
   [AGENTS.md](../../AGENTS.md); label hosted and full runs according to what was executed.
+
+## Proposed method expansion
+
+1. **Establish the U-Net baseline.** Review the saved Kaggle run against its provenance and predictions, then add its result with the correct split and run status. Record the eligible cohort, phase selection, mask scoring, and EF calculation used for the baseline. [Results and Kaggle import](../results.md)
+2. **Add segmentation variants.** Start with U-Net++ in the paired-frame pipeline after verifying its input and output contract. Plan the nnU-Net integration separately around its data, training, and inference interfaces. Map its mask outputs back to study IDs and ED/ES phases so the same metric definitions and Simpson evaluation can be applied. Document differences in the training recipe and any changes in the evaluated cohort.
+3. **Prototype the video workflow.** Choose clip sampling, spatial encoder, temporal model, and the EF objective using train and validation data. Add a video loader and study-level predictions when the input contract is defined. Compare held-out EF results with the segmentation workflow on matched studies after model selection.
+
+| Area | Planned organization |
+|---|---|
+| `src/train.py` and `src/config.py` | Keep one training command and configuration path. Let the entry point select the workflow once the video method is ready. |
+| `src/data/` | Reuse source discovery, study IDs, and official splits. Keep paired-frame and video-clip loading in their own modules. |
+| `src/models/` and `src/training/` | Add the segmentation variants and video models here. Factor out training code where the workflows share behavior. |
+| `src/evaluation/` | Keep mask scoring and Simpson EF with segmentation. Share study-level EF metrics and report evaluated IDs and prediction coverage for both workflows. |
+| `configs/` and `notebooks/` | Add presets as workflows land. Keep the Kaggle training notebook thin and invoke the shared command with the selected preset. |
+| `docs/results.md` and `echonet_results/` | Track reported metrics and run provenance in the results page. Keep run exports and bulky artifacts in the ignored output directory or their source storage. |

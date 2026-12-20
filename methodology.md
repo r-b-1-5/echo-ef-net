@@ -1,6 +1,10 @@
 # Methodology
 
-## How it works
+## Method 1 — Segmentation-based EF
+
+The implemented U-Net pipeline estimates EF from paired ED and ES masks. U-Net++ and nnU-Net are candidate segmentation alternatives. A comparison should record any changes to phase inputs, mask targets, preprocessing, training objective, and EF estimation.
+
+### Paired-frame preprocessing
 
 ![Echo-EF-Net Pipeline](assets/flowchart.svg)
 
@@ -11,9 +15,9 @@ For each study, preprocessing decodes traced frames and reconstructs their binar
 
 Studies with fewer than two eligible frames or the same selected ED and ES frame are excluded. The selected grayscale frames are stacked into a two-channel input, with corresponding masks as targets. Study IDs, official split assignments, and ED/ES pairing are retained through filtering, preprocessing, and evaluation; raw dataset files are read-only.
 
-## Model and training details
+### Model and training details
 
-### Network input and output
+#### Network input and output
 
 | Component | Description |
 |---|---|
@@ -27,7 +31,7 @@ Studies with fewer than two eligible frames or the same selected ED and ES frame
 
 The default is the local implementation in [`src/models/unet.py`](src/models/unet.py). `--architecture milesial_unet --model-repo PATH` selects an existing clean Git checkout of [Milesial's Pytorch-UNet](https://github.com/milesial/Pytorch-UNet); its commit is recorded, and failures are not silently replaced with another model. Checkpoints contain the architecture, source and upstream revision where applicable. Restoration checks that metadata against the constructed model; older checkpoints lacking it require explicit migration. Local model provenance identifies its source file; retain the project revision and working-tree state with run records.
 
-### Objective
+#### Objective
 
 The default training objective is:
 
@@ -37,7 +41,7 @@ $$
 
 where $\lambda_{EF}$ is controlled by `--ef-loss-weight` and defaults to 1.0. The differentiable EF term uses soft LV probabilities and the configured number of Simpson discs (20 by default).
 
-### Training and evaluation
+#### Training and evaluation
 
 The default training setup retains the notebook's main choices:
 
@@ -54,7 +58,7 @@ With `--validation-only`, the test split is excluded from study preparation and 
 
 For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bins must have valid width measurements; remaining bins are interpolated. Previously, the fixed minimum of eight made every estimate with fewer than eight discs invalid. Results with those settings can therefore change; the rule for eight or more discs is unchanged.
 
-## Limitations and interpretation
+### Limitations and interpretation
 
 - **Single-view estimate:** EF is approximated from one echocardiographic view using 20 discs by default. It is not the biplane Simpson method used in many clinical workflows.
 - **Relative volumes:** EDV and ESV are reported in relative pixel³ units because this dataset workflow does not apply physical pixel spacing. They are not clinical volumes in millilitres.
@@ -62,6 +66,10 @@ For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bin
 - **Model generalization:** performance on the EchoNet-Dynamic test split does not establish performance on other datasets, scanners, institutions, patient groups, or acquisition protocols.
 - **Research status:** outputs require independent validation before any clinical interpretation or deployment.
 
+## Method 2 — Spatiotemporal EF (proposed)
+
+A candidate design encodes sampled video frames with a convolutional network and passes their ordered features through an LSTM or BiLSTM to predict study-level EF. Clip length, frame sampling, temporal aggregation, and the training objective remain open. Start with the official train and validation splits for design choices and reserve the official test split for evaluation of the selected model.
+
 ## Implementation plan
 
-The [proposed plan](docs/development/implementation_plan.md) covers tracing, diagnostics, Kaggle wrappers, and verification.
+The [implementation plan](docs/development/implementation_plan.md) records the tracing and Kaggle work and the proposed method expansion.
