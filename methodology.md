@@ -66,6 +66,12 @@ For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bin
 - **Model generalization:** performance on the EchoNet-Dynamic test split does not establish performance on other datasets, scanners, institutions, patient groups, or acquisition protocols.
 - **Research status:** outputs require independent validation before any clinical interpretation or deployment.
 
+### Exploratory video frame sensitivity
+
+The video trace holds the annotated ES image fixed while each video frame replaces ED, then holds annotated ED fixed while each frame replaces ES. It applies the respective phase-specific output head and recalculates both predicted masks and hard-mask EF for each pair. The annotated ED/ES pair is selected by the same mask-area rule as training. Frame offsets are relative to these annotated indices; failed hard-mask volume estimates remain missing. Relative volumes are in model-grid pixel³, and EF changes include changes in both model outputs, not just the volume of the varied frame.
+
+This model was trained on paired ED/ES inputs, so other phase combinations are out of distribution and the two curves depend on both the fixed image and the output head. The trace is an exploratory sensitivity analysis, not validated frame detection or a ground-truth volume curve. Annotated frames do not provide ground-truth volumes at every frame. Multiple beats may appear in a video; extrema across the entire trace need not belong to one beat. Use development studies for method choices and reserve test studies for the selected evaluation.
+
 ## Method 2 — Spatiotemporal EF (proposed)
 
 A candidate design encodes sampled video frames with a convolutional network and passes their ordered features through an LSTM or BiLSTM to predict study-level EF. Clip length, frame sampling, temporal aggregation, and the training objective remain open. Start with the official train and validation splits for design choices and reserve the official test split for evaluation of the selected model.

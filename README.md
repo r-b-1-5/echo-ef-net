@@ -141,6 +141,18 @@ python -m src.trace_subject --data-root /path/to/echonet --study-id STUDY_ID --o
 
 The trace uses the training preprocessing and writes `trace.json` and, for a usable pair, `overlay.png`. Add `--image-size` if the run used a nondefault size, and optionally `--predictions-csv /path/to/validation_predictions.csv` to check saved results against the split and frame selection. A missing prediction does not establish that the study was excluded from a previous run. The Kaggle wrapper is [`notebooks/02_kaggle_trace_subject.ipynb`](notebooks/02_kaggle_trace_subject.ipynb).
 
+### Trace volume across a video
+
+Open [`notebooks/03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) on Kaggle, attach the dataset and a trained checkpoint, and set the paths, study, dataset version, and committed project revision. Set the image size and Simpson disc count to the settings used for that checkpoint. The default processes the first 120 frames; set `MAX_FRAMES = None` to trace the complete video. The output includes annotated ED/ES images, frame-by-frame relative volume curves, EF versus phase-frame offset, tables, and trace metadata.
+
+To run locally, for example:
+
+```bash
+python -m src.trace_video --data-root /path/to/echonet --study-id STUDY_ID --checkpoint /path/to/best_checkpoint.pth --output-dir ./video_trace --image-size 112 --simpson-discs 20
+```
+
+Add `--max-frames 120` for a bounded run, or `--model-repo PATH` for a matching Milesial checkout. Intermediate-frame estimates are exploratory: the paired model was trained on ED and ES images, and changing one input can change both outputs. Volumes are relative pixel³, not clinical millilitres. See [the method and limitations](methodology.md#exploratory-video-frame-sensitivity).
+
 ## Configuration
 
 The main defaults match the original notebook and are defined in `src/config.py`. Edit or copy `configs/kaggle_smoke.json` for a bounded train/validation run and `configs/full.json` for a full local or Kaggle run. Both expose the training settings; JSON values override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Null paths use automatic discovery and the default output directory; supply environment-specific paths through `--data-root` and `--output-dir`. Null limits use all rows in the corresponding official split. Unknown keys and some invalid values are rejected.
