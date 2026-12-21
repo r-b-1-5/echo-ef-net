@@ -25,6 +25,7 @@ class KaggleWrapperTests(unittest.TestCase):
             cell = cell.replace('/kaggle/working/echo_ef_', str(root / 'echo_ef_').replace('\\', '/'))
             cell = cell.replace("'batch_size': 4", "'batch_size': 2", 1)
             cell = cell.replace("'train_limit': 16", "'train_limit': None", 1)
+            cell = cell.replace("'architecture': 'local_unet'", "'architecture': 'deeplabv3_plus'", 1)
             scope = {"SMOKE_CONFIG": Path("configs/kaggle_smoke.json"),
                      "FULL_CONFIG": Path("configs/full.json"), "DATA_ROOT": root / "data",
                      "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path}
@@ -32,10 +33,12 @@ class KaggleWrapperTests(unittest.TestCase):
             smoke = kaggle_smoke.load_config_settings(scope["SMOKE_RUN_CONFIG"])
             self.assertEqual(smoke["batch_size"], 2)
             self.assertIsNone(smoke["train_limit"])
+            self.assertEqual(smoke["architecture"], "deeplabv3_plus")
             resolved = kaggle_smoke.config_from_args(["--config", str(scope["SMOKE_RUN_CONFIG"]), "--validation-only"])
             self.assertEqual(resolved.batch_size, 2)
             self.assertIsNone(resolved.train_limit)
             self.assertTrue(resolved.validation_only)
+            self.assertEqual(resolved.architecture, "deeplabv3_plus")
             self.assertTrue(scope["FULL_RUN_CONFIG"].is_file())
 
     def test_smoke_forces_validation_only_and_full_requires_opt_in(self):

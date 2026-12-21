@@ -13,3 +13,19 @@ class ModelChoicesTest(unittest.TestCase):
                 output.mean().backward()
                 self.assertTrue(any(p.grad is not None for p in model.parameters()))
                 self.assertEqual(provenance['architecture'], name)
+
+class DeepLabV3PlusTest(unittest.TestCase):
+    def test_cli_selection_and_single_image_training(self):
+        from src.config import config_from_args
+        torch.set_num_threads(2)
+        config = config_from_args(['--architecture', 'deeplabv3_plus'])
+        self.assertEqual(config.architecture, 'deeplabv3_plus')
+        model, provenance = build_model(torch.device('cpu'), image_size=33,
+                                        architecture=config.architecture)
+        model.train()
+        output = model(torch.randn(1, 2, 33, 35))
+        self.assertEqual(tuple(output.shape), (1, 4, 33, 35))
+        output.square().mean().backward()
+        self.assertTrue(all(p.grad is not None for p in model.parameters()))
+        self.assertEqual(provenance['source'], 'src/models/deeplabv3_plus.py')
+        self.assertEqual(len(provenance['sha256']), 64)

@@ -2,7 +2,7 @@
 
 A project to estimate left-ventricular ejection fraction (EF) from **EchoNet-Dynamic** echocardiograms using two methods.
 
-1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net, U-Net++ and an nnU-Net-derived network are available.
+1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net, U-Net++, DeepLabV3+, and an nnU-Net-derived network are available.
 2. **Spatiotemporal EF.** Explore convolutional spatial features with an LSTM or bidirectional LSTM (BiLSTM) for temporal analysis. The model and input design are open.
 
 > **Research use only.** This implementation is an experimental reproduction of a notebook workflow. It is not a clinically validated tool and must not be used for diagnosis or treatment decisions.
@@ -194,4 +194,4 @@ See [results by method](docs/results.md) for the historical U-Net baseline, curr
 
 Please follow the EchoNet-Dynamic dataset's own access and use conditions when obtaining or sharing the data. The dataset is not bundled in this repository.
 
-Model choices are `local_unet` (default), `milesial_unet`, `unet_plus_plus`, and `nnunet_2d`. Set `architecture` in a YAML preset or use `--architecture`. The Kaggle notebook exposes the same setting. U-Net++ is a compact local implementation without deep supervision. The nnU-Net option uses the upstream dynamic network architecture with fixed settings, not the self-configuring nnU-Net framework; see [methodology](methodology.md#network-input-and-output).
+Model choices are `local_unet` (default), `milesial_unet`, `unet_plus_plus`, `deeplabv3_plus`, and `nnunet_2d`. Set `architecture` in a YAML preset or use `--architecture`. In the Kaggle notebook, set `architecture` to `deeplabv3_plus` in `SMOKE_OVERRIDES` and, if using the full run, `FULL_OVERRIDES`. U-Net++ is a compact local implementation without deep supervision. DeepLabV3+ uses a compact local encoder and is trained from scratch. The nnU-Net option uses the upstream dynamic network architecture with fixed settings, not the self-configuring nnU-Net framework; see [methodology](methodology.md#network-input-and-output).

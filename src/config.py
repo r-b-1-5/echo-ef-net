@@ -53,7 +53,7 @@ class RunConfig:
     def validate(self) -> None:
         if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
             raise ValueError("invalid progress or plot settings")
-        if self.architecture not in ("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d"):
+        if self.architecture not in ("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"):
             raise ValueError("unsupported architecture")
         for name in ("train_limit", "val_limit", "test_limit"):
             value = getattr(self, name)
@@ -102,7 +102,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--progress", choices=("auto", "on", "off"), default="auto")
     parser.add_argument("--plots", choices=("on", "off"), default="on")
     parser.add_argument("--max-plot-examples", type=int, default=5)
-    parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d"), default="local_unet")
+    parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"), default="local_unet")
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=112)

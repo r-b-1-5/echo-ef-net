@@ -12,7 +12,12 @@ from .unet import LocalUNet
 
 def build_model(device, image_size=112, repo_dir=None, architecture="local_unet"):
     model = None
-    if architecture == "unet_plus_plus":
+    if architecture == "deeplabv3_plus":
+        from .deeplabv3_plus import DeepLabV3Plus
+        model = DeepLabV3Plus()
+        path = Path(__file__).with_name("deeplabv3_plus.py")
+        provenance = {"architecture": architecture, "source": "src/models/deeplabv3_plus.py", "revision": None, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    elif architecture == "unet_plus_plus":
         from .unet_plus_plus import UNetPlusPlus
         model = UNetPlusPlus()
         path = Path(__file__).with_name("unet_plus_plus.py")
