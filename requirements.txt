@@ -5,3 +5,5 @@ opencv-python-headless>=4.7
 matplotlib>=3.6
 scikit-learn>=1.2
 tqdm>=4.64
+PyYAML>=6.0
+dynamic-network-architectures==0.3.1

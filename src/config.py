@@ -53,7 +53,7 @@ class RunConfig:
     def validate(self) -> None:
         if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
             raise ValueError("invalid progress or plot settings")
-        if self.architecture not in ("local_unet", "milesial_unet"):
+        if self.architecture not in ("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d"):
             raise ValueError("unsupported architecture")
         for name in ("train_limit", "val_limit", "test_limit"):
             value = getattr(self, name)
@@ -86,7 +86,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "LV segmentation and Simpson EF estimation."
         )
     )
-    parser.add_argument("--config", type=str, help="JSON experiment settings; CLI options override these values.")
+    parser.add_argument("--config", type=str, help="JSON or YAML experiment settings; CLI options override these values.")
     parser.add_argument("--data-root", type=str, default=None,
                         help="Folder containing FileList.csv, VolumeTracings.csv, and Videos/. "
                              "When omitted, Kaggle/Colab/current-directory discovery is used.")
@@ -102,7 +102,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--progress", choices=("auto", "on", "off"), default="auto")
     parser.add_argument("--plots", choices=("on", "off"), default="on")
     parser.add_argument("--max-plot-examples", type=int, default=5)
-    parser.add_argument("--architecture", choices=("local_unet", "milesial_unet"), default="local_unet")
+    parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d"), default="local_unet")
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=112)
@@ -120,15 +120,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def load_config_settings(path: str | Path) -> dict:
+    """Read a flat experiment configuration from JSON or safe YAML."""
+    path = Path(path)
+    with path.open(encoding="utf-8") as stream:
+        if path.suffix.lower() in (".yaml", ".yml"):
+            import yaml
+            settings = yaml.safe_load(stream)
+        elif path.suffix.lower() == ".json":
+            settings = json.load(stream)
+        else:
+            raise ValueError("config extension must be .json, .yaml or .yml")
+    if not isinstance(settings, dict):
+        raise ValueError("config must contain a mapping")
+    return settings
+
+
 def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
     parser = build_arg_parser()
     initial, _ = parser.parse_known_args(args=args)
     config_args = []
     if initial.config:
-        with Path(initial.config).open(encoding="utf-8") as stream:
-            settings = json.load(stream)
-        if not isinstance(settings, dict):
-            parser.error("config must contain a JSON object")
+        try:
+            settings = load_config_settings(initial.config)
+        except ValueError as exc:
+            parser.error(str(exc))
         actions = {action.dest: action for action in parser._actions if action.dest not in {"help", "config"}}
         for name, value in settings.items():
             if name not in actions:

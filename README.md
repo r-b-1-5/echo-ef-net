@@ -2,7 +2,7 @@
 
 A project to estimate left-ventricular ejection fraction (EF) from **EchoNet-Dynamic** echocardiograms using two methods.
 
-1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net is implemented. U-Net++ and nnU-Net are planned.
+1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net, U-Net++ and an nnU-Net-derived network are available.
 2. **Spatiotemporal EF.** Explore convolutional spatial features with an LSTM or bidirectional LSTM (BiLSTM) for temporal analysis. The model and input design are open.
 
 > **Research use only.** This implementation is an experimental reproduction of a notebook workflow. It is not a clinically validated tool and must not be used for diagnosis or treatment decisions.
@@ -94,7 +94,7 @@ The default is the local U-Net. Select `--architecture milesial_unet --model-rep
 Ensure the EchoNet-Dynamic dataset is in the expected layout, then run:
 
 ```bash
-python -m src.train --config configs/full.json
+python -m src.train --config configs/full.yaml
 ```
 
 This starts preprocessing, model construction, training, best-checkpoint restoration, held-out test evaluation, and artifact generation.
@@ -110,7 +110,7 @@ python -m src.train --data-root /path/to/echonet-dynamic --output-dir ./echonet_
 Before a full experiment, run a reduced experiment:
 
 ```bash
-python -m src.train --config configs/kaggle_smoke.json --data-root /path/to/echonet-dynamic --output-dir ./echonet_pilot
+python -m src.train --config configs/kaggle_smoke.yaml --data-root /path/to/echonet-dynamic --output-dir ./echonet_pilot
 ```
 
 This smoke run checks the pipeline; it is not a performance benchmark.
@@ -119,11 +119,11 @@ This smoke run checks the pipeline; it is not a performance benchmark.
 
 Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
 
-Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the notebook's experiment settings cell to change training, model, and diagnostic parameters in Kaggle. The dictionaries override their selected JSON presets; remove a key to inherit it from the preset. Run that cell again after edits and check the printed resolved settings. Generated JSON files are kept in `/kaggle/working` outside the clean checkout. Dataset and output paths are set separately in the checkout cell; `None` split limits mean all rows in that split.
+Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the notebook's experiment settings cell to change training, model, and diagnostic parameters in Kaggle. The dictionaries override their selected YAML presets; remove a key to inherit it from the preset. Run that cell again after edits and check the printed resolved settings. Generated YAML files are kept in `/kaggle/working` outside the clean checkout. Dataset and output paths are set separately in the checkout cell; `None` split limits mean all rows in that split.
 
-The bounded default uses `configs/kaggle_smoke.json`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
+The bounded default uses `configs/kaggle_smoke.yaml`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
 
-The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.json` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. A hosted run is documented in [results](docs/results.md#kaggle-u-net-held-out-test--2026-12-20).
+The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. A hosted run is documented in [results](docs/results.md#kaggle-u-net-held-out-test--2026-12-20).
 
 The bounded wrapper can also be run directly:
 
@@ -155,7 +155,7 @@ Add `--max-frames 120` for a bounded run, or `--model-repo PATH` for a matching 
 
 ## Configuration
 
-The main defaults match the original notebook and are defined in `src/config.py`. Edit or copy `configs/kaggle_smoke.json` for a bounded train/validation run and `configs/full.json` for a full local or Kaggle run. Both expose the training settings; JSON values override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Null paths use automatic discovery and the default output directory; supply environment-specific paths through `--data-root` and `--output-dir`. Null limits use all rows in the corresponding official split. Unknown keys and some invalid values are rejected.
+The main defaults match the original notebook and are defined in `src/config.py`. Edit or copy `configs/kaggle_smoke.yaml` for a bounded train/validation run and `configs/full.yaml` for a full local or Kaggle run. Both expose the training settings; YAML or existing JSON values override defaults, and explicit CLI options take precedence. Keys match CLI option names with underscores, for example `batch_size` and `disable_amp`. Null paths use automatic discovery and the default output directory; supply environment-specific paths through `--data-root` and `--output-dir`. Null limits use all rows in the corresponding official split. Unknown keys and some invalid values are rejected.
 
 Run `python -m src.train --help` for all options and defaults.
 
@@ -193,3 +193,5 @@ See [results by method](docs/results.md) for the historical U-Net baseline, curr
 
 
 Please follow the EchoNet-Dynamic dataset's own access and use conditions when obtaining or sharing the data. The dataset is not bundled in this repository.
+
+Model choices are `local_unet` (default), `milesial_unet`, `unet_plus_plus`, and `nnunet_2d`. Set `architecture` in a YAML preset or use `--architecture`. The Kaggle notebook exposes the same setting. U-Net++ is a compact local implementation without deep supervision. The nnU-Net option uses the upstream dynamic network architecture with fixed settings, not the self-configuring nnU-Net framework; see [methodology](methodology.md#network-input-and-output).

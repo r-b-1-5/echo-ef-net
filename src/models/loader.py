@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.metadata import version
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,25 @@ from .unet import LocalUNet
 
 
 def build_model(device, image_size=112, repo_dir=None, architecture="local_unet"):
-    if architecture == "local_unet":
+    model = None
+    if architecture == "unet_plus_plus":
+        from .unet_plus_plus import UNetPlusPlus
+        model = UNetPlusPlus()
+        path = Path(__file__).with_name("unet_plus_plus.py")
+        provenance = {"architecture": architecture, "source": "src/models/unet_plus_plus.py", "revision": None, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    elif architecture == "nnunet_2d":
+        if image_size % 8:
+            raise ValueError("nnunet_2d requires image_size divisible by 8")
+        try:
+            from dynamic_network_architectures.architectures.unet import PlainConvUNet
+        except ImportError as exc:
+            raise ImportError("nnunet_2d requires dynamic-network-architectures; install project requirements") from exc
+        model = PlainConvUNet(2, 4, (32, 64, 128, 256), torch.nn.Conv2d, 3,
+                              (1, 2, 2, 2), 2, 4, 2, conv_bias=True,
+                              norm_op=torch.nn.InstanceNorm2d, norm_op_kwargs={"eps": 1e-5, "affine": True},
+                              nonlin=torch.nn.LeakyReLU, nonlin_kwargs={"inplace": True}, deep_supervision=False)
+        provenance = {"architecture": architecture, "source": "dynamic-network-architectures:PlainConvUNet", "revision": version("dynamic-network-architectures")}
+    elif architecture == "local_unet":
         cls = LocalUNet
         provenance = {"architecture": architecture, "source": "src/models/unet.py", "revision": None, "sha256": hashlib.sha256(Path(__file__).with_name("unet.py").read_bytes()).hexdigest()}
     elif architecture == "milesial_unet":
@@ -36,7 +55,9 @@ def build_model(device, image_size=112, repo_dir=None, architecture="local_unet"
         provenance = {"architecture": architecture, "source": str(repo), "revision": revision}
     else:
         raise ValueError(f"Unknown architecture: {architecture}")
-    model = cls(n_channels=2, n_classes=4, bilinear=True).to(device)
+    if model is None:
+        model = cls(n_channels=2, n_classes=4, bilinear=True)
+    model = model.to(device)
     model.eval()
     with torch.no_grad():
         output = model(torch.zeros(1, 2, image_size, image_size, device=device))

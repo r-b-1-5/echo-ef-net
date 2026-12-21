@@ -29,7 +29,7 @@ class KaggleWrapperTests(unittest.TestCase):
                      "FULL_CONFIG": Path("configs/full.json"), "DATA_ROOT": root / "data",
                      "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path}
             exec(compile(cell, "notebook settings", "exec"), scope)
-            smoke = json.loads(scope["SMOKE_RUN_CONFIG"].read_text(encoding="utf-8"))
+            smoke = kaggle_smoke.load_config_settings(scope["SMOKE_RUN_CONFIG"])
             self.assertEqual(smoke["batch_size"], 2)
             self.assertIsNone(smoke["train_limit"])
             resolved = kaggle_smoke.config_from_args(["--config", str(scope["SMOKE_RUN_CONFIG"]), "--validation-only"])
@@ -80,3 +80,4 @@ class KaggleWrapperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

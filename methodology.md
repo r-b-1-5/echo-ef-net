@@ -2,7 +2,7 @@
 
 ## Method 1 — Segmentation-based EF
 
-The implemented U-Net pipeline estimates EF from paired ED and ES masks. U-Net++ and nnU-Net are candidate segmentation alternatives. A comparison should record any changes to phase inputs, mask targets, preprocessing, training objective, and EF estimation.
+The implemented U-Net pipeline estimates EF from paired ED and ES masks. U-Net++ and an nnU-Net-derived network are segmentation alternatives. A comparison should record any changes to phase inputs, mask targets, preprocessing, training objective, and EF estimation.
 
 ### Paired-frame preprocessing
 
@@ -30,6 +30,8 @@ Studies with fewer than two eligible frames or the same selected ED and ES frame
 | Default image size | `112 × 112` pixels |
 
 The default is the local implementation in [`src/models/unet.py`](src/models/unet.py). `--architecture milesial_unet --model-repo PATH` selects an existing clean Git checkout of [Milesial's Pytorch-UNet](https://github.com/milesial/Pytorch-UNet); its commit is recorded, and failures are not silently replaced with another model. Checkpoints contain the architecture, source and upstream revision where applicable. Restoration checks that metadata against the constructed model; older checkpoints lacking it require explicit migration. Local model provenance identifies its source file; retain the project revision and working-tree state with run records.
+
+The `unet_plus_plus` option is a compact locally implemented nested U-Net with dense skip connections and a single output; deep supervision is disabled. The `nnunet_2d` option uses `PlainConvUNet` from dynamic-network-architectures with a fixed four-stage configuration and requires an image size divisible by 8. It uses this project’s paired input, loss, training and evaluation, not nnU-Net’s dataset planning, preprocessing, training or postprocessing. These options enable an architecture comparison, not a reproduction of the complete nnU-Net framework.
 
 #### Objective
 

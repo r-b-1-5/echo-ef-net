@@ -11,7 +11,7 @@ import sys
 import pandas as pd
 
 from src.data import find_column, locate_dataset_root, normalize_stem
-from src.config import config_from_args
+from src.config import config_from_args, load_config_settings
 
 
 def main():
@@ -19,7 +19,7 @@ def main():
     parser.add_argument("--data-root", required=True)
     parser.add_argument("--dataset-version", required=True, help="Kaggle dataset slug and version as shown in Input")
     parser.add_argument("--output-dir", default="/kaggle/working/echo_ef_smoke")
-    parser.add_argument("--config", default="configs/kaggle_smoke.json")
+    parser.add_argument("--config", default="configs/kaggle_smoke.yaml")
     parser.add_argument("--run-kind", choices=("smoke", "full"), default="smoke")
     args = parser.parse_args()
     root, filelist, traces = locate_dataset_root(args.data_root)
@@ -67,7 +67,7 @@ def main():
     if revision.returncode or status.returncode or status.stdout.strip():
         raise RuntimeError("Use a clean Git checkout so the exact code revision can be recorded")
     config_path = Path(args.config).resolve()
-    settings = json.loads(config_path.read_text(encoding="utf-8"))
+    settings = load_config_settings(config_path)
     command = [sys.executable, "-m", "src.train", "--config", str(config_path),
                "--data-root", str(root), "--output-dir", str(output)]
     command.append("--validation-only" if args.run_kind == "smoke" else "--no-validation-only")
