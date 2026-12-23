@@ -143,6 +143,8 @@ The trace uses the training preprocessing and writes `trace.json` and, for a usa
 
 ### Trace volume across a video
 
+The current notebook uses paired-frame sensitivity analysis. A separate [planned single-frame video workflow](docs/development/single-frame-video-plan.md) will train from scratch, propose beat frames, and offer configurable single-frame or paired-checkpoint EF estimation and video previews. It is not yet implemented.
+
 Open [`notebooks/03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) on Kaggle, attach the dataset and a trained checkpoint, and set the paths, study, dataset version, and committed project revision. Set the image size and Simpson disc count to the settings used for that checkpoint. The default processes the first 120 frames; set `MAX_FRAMES = None` to trace the complete video. The output includes annotated ED/ES images, frame-by-frame relative volume curves, EF versus phase-frame offset, tables, and trace metadata.
 
 To run locally, for example:
@@ -179,7 +181,7 @@ for settings, artifacts, and limitations. The [Kaggle run record](docs/results.m
 
 ## Outputs
 
-The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run.
+The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run. The current hard-mask EF metrics can include cases with ESV ≥ EDV; see the [evaluation method](methodology.md#training-and-evaluation) for the planned validity check.
 
 ## Results
 

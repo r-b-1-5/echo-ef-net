@@ -56,6 +56,8 @@ The default training setup retains the notebook's main choices:
 
 The best validation checkpoint is restored before held-out test evaluation. The evaluation reports global and per-frame Dice/IoU and soft-mask EF MAE. Hard-mask EF MAE, RMSE, R², and threshold-defined classification metrics use finite hard-mask estimates; R² requires at least two valid estimates. The valid hard-mask count is reported. Prediction tables and diagnostic plots are also saved.
 
+The current calculation can include zero or negative hard-mask EF when ESV ≥ EDV. Such estimates can reflect mask, phase-selection, or volume-estimation problems and merit review. Reporting clips soft-mask EF to 0–100% but does not clip hard-mask EF. A planned evaluation change will mark ESV ≥ EDV cases invalid, exclude them from hard-mask EF and classification metrics, retain raw volumes and EF with invalid reasons, and save anomalies for future analysis. It will report valid and invalid counts, including reasons. This rule is not implemented and would change the evaluated cohort relative to earlier runs; it would not change the soft-mask training objective.
+
 With `--validation-only`, the test split is excluded from study preparation and evaluation, and the restored checkpoint is evaluated on validation instead. This is a development check: the same validation data also selects the checkpoint, so its metrics are not held-out estimates. The shared metadata files are read to identify the official splits.
 
 For a hard-mask volume with `N` discs, at least `min(N, max(8, floor(N/2)))` bins must have valid width measurements; remaining bins are interpolated. Previously, the fixed minimum of eight made every estimate with fewer than eight discs invalid. Results with those settings can therefore change; the rule for eight or more discs is unchanged.
@@ -75,6 +77,8 @@ The video trace holds the annotated ES image fixed while each video frame replac
 This model was trained on paired ED/ES inputs, so other phase combinations are out of distribution and the two curves depend on both the fixed image and the output head. The trace is an exploratory sensitivity analysis, not validated frame detection or a ground-truth volume curve. Annotated frames do not provide ground-truth volumes at every frame. Multiple beats may appear in a video; extrema across the entire trace need not belong to one beat. Use development studies for method choices and reserve test studies for the selected evaluation.
 
 ## Method 2 — Spatiotemporal EF (proposed)
+
+Separately, the [planned single-frame video workflow](docs/development/single-frame-video-plan.md) will train a single-frame U-Net from scratch on annotated ED/ES frames and propose beat frames from predicted area curves. Its configured EF source will be either the single-frame masks or masks from a separately supplied paired checkpoint. Intermediate-frame predictions and detected beats require validation; this workflow is not yet implemented.
 
 A candidate design encodes sampled video frames with a convolutional network and passes their ordered features through an LSTM or BiLSTM to predict study-level EF. Clip length, frame sampling, temporal aggregation, and the training objective remain open. Start with the official train and validation splits for design choices and reserve the official test split for evaluation of the selected model.
 

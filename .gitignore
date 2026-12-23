@@ -3,5 +3,6 @@ __pycache__/
 .ipynb_checkpoints/
 echonet_results/
 Pytorch-UNet/
+/references/
 *.pth
 *.pt

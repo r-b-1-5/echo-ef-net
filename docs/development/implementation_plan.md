@@ -69,6 +69,8 @@ training. Preserve the scientific and data-handling conventions in
 
 ## Proposed method expansion
 
+The current plan for single-frame training and video review, including configurable EF source and smoke/full runs, is maintained in the [single-frame video plan](single-frame-video-plan.md). It is distinct from the proposed spatiotemporal EF model below.
+
 1. **Establish the U-Net baseline.** Review the saved Kaggle run against its provenance and predictions, then add its result with the correct split and run status. Record the eligible cohort, phase selection, mask scoring, and EF calculation used for the baseline. [Results and Kaggle import](../results.md)
 2. **Add segmentation variants.** Start with U-Net++ in the paired-frame pipeline after verifying its input and output contract. Plan the nnU-Net integration separately around its data, training, and inference interfaces. Map its mask outputs back to study IDs and ED/ES phases so the same metric definitions and Simpson evaluation can be applied. Document differences in the training recipe and any changes in the evaluated cohort.
 3. **Prototype the video workflow.** Choose clip sampling, spatial encoder, temporal model, and the EF objective using train and validation data. Add a video loader and study-level predictions when the input contract is defined. Compare held-out EF results with the segmentation workflow on matched studies after model selection.
