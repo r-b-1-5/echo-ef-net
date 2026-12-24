@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--output-dir", default="/kaggle/working/echo_ef_smoke")
     parser.add_argument("--config", default="configs/kaggle_smoke.yaml")
     parser.add_argument("--run-kind", choices=("smoke", "full"), default="smoke")
+    parser.add_argument("--discard-model-files", action="store_true",
+                        help="Remove model files after successful evaluation and artifact checks")
     args = parser.parse_args()
     root, filelist, traces = locate_dataset_root(args.data_root)
     files = pd.read_csv(filelist)
@@ -103,6 +105,13 @@ def main():
             raise RuntimeError(f"Missing or empty required artifact: {path}")
     provenance["run_summary"] = (output / "run_summary.txt").read_text(encoding="utf-8")
     provenance["artifact_directory"] = str(output.resolve())
+    model_files = [f"{checkpoint_prefix}.pth", f"{checkpoint_prefix}_state_dict.pth"]
+    provenance["model_files_retained"] = not args.discard_model_files
+    provenance["model_files"] = model_files
+    if args.discard_model_files:
+        for name in model_files:
+            (output / name).unlink()
+        print("Removed model files after successful evaluation:", ", ".join(model_files))
     provenance_path.write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     print(f"{args.run_kind.capitalize()} run completed; inspect {output / 'run_summary.txt'} and retain the output directory.")
 

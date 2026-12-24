@@ -133,6 +133,8 @@ Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the noteb
 
 The bounded default uses `configs/kaggle_smoke.yaml`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
 
+Set `KEEP_MODEL_FILES = False` in the notebook to remove the checkpoint and state dictionary after a successful smoke or full run. Results, logs and provenance remain; the summary can still mention the removed checkpoint path. Keep model files if you intend to reuse the model for inference. The wrapper also exposes this choice as `--discard-model-files`.
+
 The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted runs are documented in [results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24).
 
 The bounded wrapper can also be run directly:

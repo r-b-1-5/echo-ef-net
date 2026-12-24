@@ -16,6 +16,45 @@ class StopBeforeTraining(Exception):
 
 
 class KaggleWrapperTests(unittest.TestCase):
+    def test_model_retention_after_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            (root / "Videos").mkdir(parents=True)
+            (root / "FileList.csv").write_text("FileName,Split,EF\ntrain.avi,TRAIN,55\nval.avi,VAL,55\n", encoding="utf-8")
+            (root / "VolumeTracings.csv").write_text(
+                "FileName,Frame,X1,Y1,X2,Y2\n" +
+                "".join(f"{name}.avi,{frame},1,1,5,5\n" for name in ("train", "val") for frame in (0, 1)), encoding="utf-8")
+            for name in ("train", "val"):
+                (root / "Videos" / f"{name}.avi").touch()
+            for discard, success in ((False, True), (True, True), (True, False)):
+                with self.subTest(discard=discard, success=success):
+                    output = Path(tmp) / f"output-{discard}-{success}"
+                    argv = ["kaggle_smoke", "--data-root", str(root), "--dataset-version", "fixture v1",
+                            "--output-dir", str(output)]
+                    if discard:
+                        argv.append("--discard-model-files")
+                    names = ["best_local_unet_echonet.pth", "best_local_unet_echonet_state_dict.pth"]
+                    def run_training(command, **kwargs):
+                        for name in names + ["validation_predictions.csv", "run_summary.txt"]:
+                            (output / name).write_text("fixture", encoding="utf-8")
+                        return SimpleNamespace(stdout=iter([]), wait=lambda: 0 if success else 1)
+                    clean_git = SimpleNamespace(returncode=0, stdout="revision")
+                    # The status command must report a clean checkout.
+                    git_results = [clean_git, SimpleNamespace(returncode=0, stdout="")]
+                    with patch.object(sys, "argv", argv), patch.object(kaggle_smoke.subprocess, "run", side_effect=git_results), \
+                         patch.object(kaggle_smoke.subprocess, "Popen", side_effect=run_training):
+                        if success:
+                            kaggle_smoke.main()
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "Training failed"):
+                                kaggle_smoke.main()
+                    for name in names:
+                        self.assertEqual((output / name).exists(), not (discard and success))
+                    self.assertTrue((output / "validation_predictions.csv").exists())
+                    if success:
+                        provenance = json.loads((output / "smoke_provenance.json").read_text(encoding="utf-8"))
+                        self.assertEqual(provenance["model_files_retained"], not discard)
+
     def test_notebook_settings_generate_configs_with_overrides(self):
         notebook = json.loads(Path("notebooks/01_kaggle_training.ipynb").read_text(encoding="utf-8"))
         cell = next("".join(c["source"]) for c in notebook["cells"]
