@@ -1,0 +1,19 @@
+# Development-only defaults; choose detection settings on training/validation data.
+split: val
+max_videos: 3
+max_frames: 120
+max_review_videos: 3
+batch_size: 16
+ef_source: single_frame
+simpson_discs: 20
+soft_ef: false
+task_ef_threshold: 50
+progress: auto
+make_review_video: true
+study_ids: null
+beat_selection:
+  smoothing_seconds: 0.1
+  min_separation_seconds: 0.3
+  min_prominence: 5
+  min_ed_es_seconds: 0.05
+  max_ed_es_seconds: 0.8

@@ -1,0 +1,7 @@
+# Paired volume diagnostic — 2026-12-24
+
+Implemented the agreed paired-evaluation ESV ≥ EDV diagnostic described in [methodology](../../../methodology.md#training-and-evaluation). Raw soft volumes are retained alongside hard volumes in prediction CSVs; the evaluated split's console output and run summary report separate comparable, unavailable, and ESV ≥ EDV counts. Zero and negative hard-mask EF remain eligible for metrics. A non-finite soft EF prediction makes the aggregate soft MAE unavailable rather than silently excluding that study.
+
+Verification: two focused diagnostic tests and four pipeline tests passed on CPU with the prepared `echonet_results/pilot-deps` and `echonet_results/model-dependencies` paths. The synthetic entry-point tests used a tiny substituted model, exercised one epoch and checkpoint restoration, and checked validation and test summaries and predictions. The full synthetic split had 1 train, 1 validation, and 2 test studies; the validation-only run used 1 train and 1 validation study. Artifacts were created in temporary test directories and removed after the tests. These are execution checks, not performance results.
+
+No real-data, GPU, or Kaggle run was performed; previous results were not recomputed. The diagnostic remains planned for the separate single-frame video workflow. Existing PyTorch AMP and Matplotlib deprecation warnings appeared during pipeline tests.

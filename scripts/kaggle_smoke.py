@@ -90,7 +90,14 @@ def main():
         result = process.wait()
     if result:
         raise RuntimeError(f"Training failed with exit code {result}; see {log_path}")
-    for name in (f"best_{resolved.architecture}_echonet.pth", f"best_{resolved.architecture}_echonet_state_dict.pth", ("validation_predictions.csv" if args.run_kind == "smoke" else "test_predictions.csv"), "run_summary.txt"):
+    checkpoint_prefix = (f"best_single_frame_{resolved.architecture}_echonet"
+                         if resolved.training_mode == "single_frame"
+                         else f"best_{resolved.architecture}_echonet")
+    required = [f"{checkpoint_prefix}.pth",
+                "validation_predictions.csv" if args.run_kind == "smoke" else "test_predictions.csv",
+                "run_summary.txt"]
+    required.append(f"{checkpoint_prefix}_state_dict.pth")
+    for name in required:
         path = output / name
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty required artifact: {path}")

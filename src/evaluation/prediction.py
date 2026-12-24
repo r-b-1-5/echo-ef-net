@@ -54,7 +54,7 @@ def simpson_volume_from_binary_mask(mask, n_discs=20):
 def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="test", progress_mode="auto"):
     model.eval()
     all_images, all_masks, all_probs = [], [], []
-    all_clinical_ef, all_soft_ef = [], []
+    all_clinical_ef, all_soft_ef, all_soft_edv, all_soft_esv = [], [], [], []
     for images, masks, clinical_ef in progress(loader, progress_mode, desc=split_name.capitalize(), leave=False):
         images = images.to(device, dtype=torch.float32)
         logits = model(images).float()
@@ -71,6 +71,8 @@ def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="te
         all_probs.append(foreground.cpu().numpy())
         all_clinical_ef.extend(clinical_ef.numpy().tolist())
         all_soft_ef.extend(ef_soft.cpu().numpy().tolist())
+        all_soft_edv.extend(edv_soft.cpu().numpy().tolist())
+        all_soft_esv.extend(esv_soft.cpu().numpy().tolist())
 
     images_np = np.concatenate(all_images, axis=0)
     masks_np = np.concatenate(all_masks, axis=0)
@@ -109,6 +111,8 @@ def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="te
         "probs": probs_np,
         "clinical_ef": clinical_ef_np,
         "soft_ef": soft_ef_np,
+        "soft_edv_px3": np.asarray(all_soft_edv),
+        "soft_esv_px3": np.asarray(all_soft_esv),
         "hard_edv_px3": np.asarray(hard_edv),
         "hard_esv_px3": np.asarray(hard_esv),
         "hard_ef": hard_ef_np,

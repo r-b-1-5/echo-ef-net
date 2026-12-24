@@ -4,6 +4,20 @@
 
 The implemented U-Net pipeline estimates EF from paired ED and ES masks. U-Net++, DeepLabV3+, and an nnU-Net-derived network are segmentation alternatives. A comparison should record any changes to phase inputs, mask targets, preprocessing, training objective, and EF estimation.
 
+### Single-frame training
+
+With `training_mode: single_frame`, the same study preparation and official splits select ED and ES, then each selected image and mask becomes an independent example retaining study ID, phase and frame index. The current shared preparation requires a finite clinical EF label and two usable annotated frames per study, even though EF is not used by the single-frame objective. Study IDs appearing in multiple official splits are rejected.
+
+A local U-Net is initialized from scratch with one grayscale input channel and two background/LV output logits. Training uses cross-entropy plus per-frame soft Dice loss, without an EF term. It uses the same optimizer, scheduler, training-only horizontal flips, gradient clipping and optional AMP settings as paired training. The checkpoint minimizes validation segmentation loss and records the model contract, initialization, settings and project revision/dirty status. After restoration, the selected split reports global foreground Dice/IoU and per-frame means and standard deviations, with a prediction table and bounded visual examples. Validation-only evaluation uses the same data for selection and reporting. Predictions between annotated phases remain unvalidated.
+
+### Single-frame video inference and beat selection
+
+The video workflow decodes a prefix or complete video, applies the single-frame checkpoint in batches, and records foreground mask area for each frame. Non-finite or empty masks and index gaps break the area curve. A centered moving average is applied separately within valid segments. Interior maxima and minima are filtered by configurable prominence and phase separation; each accepted maximum is paired with an eligible following minimum before the next maximum, selecting the lowest eligible minimum if several occur. Time constraints use the video frame rate; an invalid frame rate prevents detection. Boundary cycles and ambiguous or rejected candidates are flagged. These settings are development defaults, not validated physiological thresholds.
+
+EF uses hard-mask single-view Simpson volumes from either the single-frame model or a separately restored compatible paired checkpoint. For each study, the first valid accepted pair and the mean over all valid pairs are reported; invalid pairs remain in the beat table. ESV ≥ EDV alone does not exclude an estimate. Optional soft EF uses the same hard-valid pairs and clips the final study estimate to 0–100 for MAE. Cohort summaries report each flow's coverage and compare clinical EF on the matched labeled cohort, with separate raw-volume order diagnostics. Clinical EF is a study-level reference, not a per-beat label; volumes are relative pixel³.
+
+Where usable annotations exist, the workflow reports global and per-frame segmentation metrics on selected annotated frames. For each reference ED or ES, it reports the nearest accepted phase of the same type, with signed error in frames and seconds; this is not beat-level accuracy because annotations do not cover every beat. In paired mode it also records paired-model EF on annotated frames for comparison with selected-frame EF. Annotation-free video inference does not require a clinical label. Video decoding stops at the first failed read; therefore a failed read or configured frame limit may leave only a prefix. Full-video inference currently retains decoded frames and probabilities in memory. Real-data, GPU and hosted-notebook validation remain open.
+
 ### Paired-frame preprocessing
 
 ![Echo-EF-Net Pipeline](assets/flowchart.svg)
@@ -56,7 +70,7 @@ The default training setup retains the notebook's main choices:
 
 The best validation checkpoint is restored before held-out test evaluation. The evaluation reports global and per-frame Dice/IoU and soft-mask EF MAE. Hard-mask EF MAE, RMSE, R², and threshold-defined classification metrics use finite hard-mask estimates; R² requires at least two valid estimates. The valid hard-mask count is reported. Prediction tables and diagnostic plots are also saved.
 
-The current calculation can include zero or negative hard-mask EF when ESV ≥ EDV. Such estimates can reflect mask, phase-selection, or volume-estimation problems and merit review. Reporting clips soft-mask EF to 0–100% but does not clip hard-mask EF. A planned evaluation change will mark ESV ≥ EDV cases invalid, exclude them from hard-mask EF and classification metrics, retain raw volumes and EF with invalid reasons, and save anomalies for future analysis. It will report valid and invalid counts, including reasons. This rule is not implemented and would change the evaluated cohort relative to earlier runs; it would not change the soft-mask training objective.
+Zero or negative EF can occur when estimated ESV ≥ EDV; this can reflect mask, phase-selection, or volume-estimation problems. Do not exclude estimates solely for this condition from soft- or hard-mask metrics or the training objective. The existing reporting convention clips soft-mask EF to 0–100% but does not clip hard-mask EF; other existing validity checks still apply. Paired evaluation reports ESV ≥ EDV counts separately for soft and hard masks using raw estimated volumes before EF clipping, with counts of finite comparable pairs and pairs with unavailable or non-finite volumes. Raw volumes are saved in the predictions table. If a soft EF prediction is non-finite, its aggregate MAE is unavailable rather than calculated after silently dropping that study. The video workflow also reports these volume-order diagnostics for evaluated pairs.
 
 With `--validation-only`, the test split is excluded from study preparation and evaluation, and the restored checkpoint is evaluated on validation instead. This is a development check: the same validation data also selects the checkpoint, so its metrics are not held-out estimates. The shared metadata files are read to identify the official splits.
 
@@ -78,7 +92,7 @@ This model was trained on paired ED/ES inputs, so other phase combinations are o
 
 ## Method 2 — Spatiotemporal EF (proposed)
 
-Separately, the [planned single-frame video workflow](docs/development/single-frame-video-plan.md) will train a single-frame U-Net from scratch on annotated ED/ES frames and propose beat frames from predicted area curves. Its configured EF source will be either the single-frame masks or masks from a separately supplied paired checkpoint. Intermediate-frame predictions and detected beats require validation; this workflow is not yet implemented.
+Separately, the [single-frame video workflow](#single-frame-video-inference-and-beat-selection) uses a trained single-frame U-Net to propose beat frames from predicted area curves. Its configurable EF source is either the single-frame masks or masks from a separately supplied paired checkpoint. Intermediate-frame predictions and detected beats require real-data validation.
 
 A candidate design encodes sampled video frames with a convolutional network and passes their ordered features through an LSTM or BiLSTM to predict study-level EF. Clip length, frame sampling, temporal aggregation, and the training objective remain open. Start with the official train and validation splits for design choices and reserve the official test split for evaluation of the selected model.
 

@@ -110,10 +110,10 @@ def prepare_splits(config) -> Dict[str, dict]:
     filelist_df["_split"] = (
         filelist_df[split_col].astype(str).str.strip().str.upper().map(split_aliases)
     )
+    split_counts = filelist_df.groupby("_key")["_split"].nunique()
+    if (split_counts > 1).any():
+        raise ValueError("A study ID appears in multiple official splits; split isolation cannot be guaranteed.")
     if config.validation_only:
-        split_counts = filelist_df.groupby("_key")["_split"].nunique()
-        if (split_counts > 1).any():
-            raise ValueError("A study ID appears in multiple official splits; validation-only isolation cannot be guaranteed.")
         filelist_df = filelist_df[filelist_df["_split"].isin(["train", "val"])].copy()
         allowed_keys = set(filelist_df["_key"])
         traces_df = traces_df[traces_df[trace_file_col].astype(str).map(normalize_stem).isin(allowed_keys)].copy()

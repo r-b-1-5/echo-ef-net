@@ -1,4 +1,5 @@
 {
+  "training_mode": "paired",
   "data_root": null,
   "output_dir": null,
   "train_limit": null,

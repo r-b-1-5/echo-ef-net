@@ -115,9 +115,19 @@ python -m src.train --config configs/kaggle_smoke.yaml --data-root /path/to/echo
 
 This smoke run checks the pipeline; it is not a performance benchmark.
 
+### Train a single-frame U-Net
+
+The independent-frame workflow trains a local U-Net from scratch on the selected annotated ED and ES frames. Paired training remains the default. For a bounded validation-only run:
+
+```bash
+python -m src.train --config configs/single_frame_kaggle_smoke.yaml --data-root /path/to/echonet-dynamic --output-dir ./single_frame_pilot
+```
+
+Use `configs/single_frame_full.yaml` for a full run, or `--training-mode single_frame` to override a preset. The checkpoint, per-frame predictions, segmentation metrics and bounded diagnostic plots are saved in the output directory. Validation-only metrics are development diagnostics because validation selects the checkpoint. The current preparation also requires a clinical EF label even though this training objective does not use it. See [methodology](methodology.md#single-frame-training).
+
 ## Run on Kaggle
 
-Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
+Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. Set `TRAINING_MODE = "single_frame"` for the independent-frame presets; the default is `"paired"`. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
 
 Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the notebook's experiment settings cell to change training, model, and diagnostic parameters in Kaggle. The dictionaries override their selected YAML presets; remove a key to inherit it from the preset. Run that cell again after edits and check the printed resolved settings. Generated YAML files are kept in `/kaggle/working` outside the clean checkout. Dataset and output paths are set separately in the checkout cell; `None` split limits mean all rows in that split.
 
@@ -141,19 +151,27 @@ python -m src.trace_subject --data-root /path/to/echonet --study-id STUDY_ID --o
 
 The trace uses the training preprocessing and writes `trace.json` and, for a usable pair, `overlay.png`. Add `--image-size` if the run used a nondefault size, and optionally `--predictions-csv /path/to/validation_predictions.csv` to check saved results against the split and frame selection. A missing prediction does not establish that the study was excluded from a previous run. The Kaggle wrapper is [`notebooks/02_kaggle_trace_subject.ipynb`](notebooks/02_kaggle_trace_subject.ipynb).
 
-### Trace volume across a video
+### Review single-frame predictions across videos
 
-The current notebook uses paired-frame sensitivity analysis. A separate [planned single-frame video workflow](docs/development/single-frame-video-plan.md) will train from scratch, propose beat frames, and offer configurable single-frame or paired-checkpoint EF estimation and video previews. It is not yet implemented.
+Use a scratch-trained single-frame checkpoint and the bounded development settings in `configs/video_smoke.yaml`:
 
-Open [`notebooks/03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) on Kaggle, attach the dataset and a trained checkpoint, and set the paths, study, dataset version, and committed project revision. Set the image size and Simpson disc count to the settings used for that checkpoint. The default processes the first 120 frames; set `MAX_FRAMES = None` to trace the complete video. The output includes annotated ED/ES images, frame-by-frame relative volume curves, EF versus phase-frame offset, tables, and trace metadata.
+```bash
+python -m src.video_workflow --config configs/video_smoke.yaml --data-root /path/to/echonet --checkpoint /path/to/best_single_frame_local_unet_echonet.pth --output-dir ./video_review
+```
 
-To run locally, for example:
+The default processes up to three validation videos and 120 frames each. Edit the YAML to select study IDs, change limits, tune detection settings or choose `ef_source: paired`; the latter also requires `--paired-checkpoint` and, for Milesial, `--model-repo`. Use `--video /path/to/video.avi` in place of `--data-root` for an unlabeled video. The output includes frame and beat tables, selected-pair overlays, area plots, bounded review videos, trace metadata and cohort EF summaries. Review videos use the single-frame contour; pair overlays use the chosen EF model. The notebook [`03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) can load or train a checkpoint and has separate full-training and full-video opt-ins. The official test split is reserved for final evaluation.
+
+The selection settings and intermediate-frame predictions have not been validated on real videos. A bounded prefix represents only the decoded portion; invalid frame rates prevent time-based selection. Clinical EF is a study-level comparison, and estimated volumes are relative pixel³. See [methodology](methodology.md#single-frame-video-inference-and-beat-selection).
+
+### Paired-frame sensitivity trace
+
+The earlier paired sensitivity analysis remains available independently:
 
 ```bash
 python -m src.trace_video --data-root /path/to/echonet --study-id STUDY_ID --checkpoint /path/to/best_checkpoint.pth --output-dir ./video_trace --image-size 112 --simpson-discs 20
 ```
 
-Add `--max-frames 120` for a bounded run, or `--model-repo PATH` for a matching Milesial checkout. Intermediate-frame estimates are exploratory: the paired model was trained on ED and ES images, and changing one input can change both outputs. Volumes are relative pixel³, not clinical millilitres. See [the method and limitations](methodology.md#exploratory-video-frame-sensitivity).
+Add `--max-frames 120` for a bounded run, or `--model-repo PATH` for a matching Milesial checkout. Intermediate-frame estimates are exploratory: the paired model was trained on ED and ES images, and changing one input can change both outputs. See [the method and limitations](methodology.md#exploratory-video-frame-sensitivity).
 
 ## Configuration
 
@@ -181,7 +199,7 @@ for settings, artifacts, and limitations. The [Kaggle run record](docs/results.m
 
 ## Outputs
 
-The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run. The current hard-mask EF metrics can include cases with ESV ≥ EDV; see the [evaluation method](methodology.md#training-and-evaluation) for the planned validity check.
+The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run. Zero and negative EF estimates are not excluded solely for their sign. The evaluated split's summary reports ESV ≥ EDV counts for soft and hard masks, including comparable and unavailable counts; see the [evaluation method](methodology.md#training-and-evaluation).
 
 ## Results
 

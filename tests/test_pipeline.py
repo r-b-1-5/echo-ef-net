@@ -84,10 +84,15 @@ class PipelineTests(unittest.TestCase):
             for name in ('best_local_unet_echonet.pth', 'test_predictions.csv', 'run_summary.txt'):
                 self.assertTrue((output / name).is_file(), name)
             with (output / 'test_predictions.csv').open(newline='', encoding='utf-8') as stream:
-                self.assertEqual(len(list(csv.DictReader(stream))), 2)
+                predictions = list(csv.DictReader(stream))
+                self.assertEqual(len(predictions), 2)
+                self.assertIn('EDV_soft_pixel3', predictions[0])
+                self.assertIn('ESV_soft_pixel3', predictions[0])
             summary = (output / 'run_summary.txt').read_text(encoding='utf-8')
             self.assertIn('train=1, val=1, test=2', summary)
             self.assertIn('Test hard-mask EF valid count: 2/2', summary)
+            self.assertIn('Test soft-mask ESV >= EDV:', summary)
+            self.assertIn('Test hard-mask ESV >= EDV:', summary)
 
 
     def test_validation_only_does_not_open_test_video(self):
@@ -140,6 +145,8 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual([row["key"] for row in predictions], ["val"])
             summary = (output / "run_summary.txt").read_text(encoding="utf-8")
             self.assertIn("Validation hard-mask EF valid count", summary)
+            self.assertIn("Validation soft-mask ESV >= EDV:", summary)
+            self.assertIn("Validation hard-mask ESV >= EDV:", summary)
             with (root / "FileList.csv").open("a", newline="", encoding="utf-8") as stream:
                 csv.writer(stream).writerow(["test_first.avi", "TRAIN", 55])
             opened.clear()

@@ -14,6 +14,9 @@ from .utils import get_device, print_environment, save_training_pair_example, se
 
 
 def run(config):
+    if config.training_mode == "single_frame":
+        from .training.single_frame import run_single_frame
+        return run_single_frame(config)
     output_dir = config.resolved_output_dir
     seed_everything(config.seed)
     device = get_device()

@@ -25,6 +25,7 @@ class RunConfig:
     plots: str = "on"
     max_plot_examples: int = 5
     architecture: str = "local_unet"
+    training_mode: str = "paired"
     model_repo: Optional[str] = None
     seed: int = 42
     image_size: int = 112
@@ -51,6 +52,10 @@ class RunConfig:
         self.validate()
 
     def validate(self) -> None:
+        if self.training_mode not in ("paired", "single_frame"):
+            raise ValueError("training_mode must be paired or single_frame")
+        if self.training_mode == "single_frame" and (self.architecture != "local_unet" or self.model_repo is not None):
+            raise ValueError("single_frame training requires local_unet and no model_repo")
         if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
             raise ValueError("invalid progress or plot settings")
         if self.architecture not in ("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"):
@@ -103,6 +108,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--plots", choices=("on", "off"), default="on")
     parser.add_argument("--max-plot-examples", type=int, default=5)
     parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"), default="local_unet")
+    parser.add_argument("--training-mode", choices=("paired", "single_frame"), default="paired", help="Choose paired ED/ES or independent single-frame segmentation training.")
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=112)
@@ -172,6 +178,7 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
         plots=parsed.plots,
         max_plot_examples=parsed.max_plot_examples,
         architecture=parsed.architecture,
+        training_mode=parsed.training_mode,
         model_repo=parsed.model_repo,
         seed=parsed.seed,
         image_size=parsed.image_size,

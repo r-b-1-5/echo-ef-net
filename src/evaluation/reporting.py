@@ -28,6 +28,20 @@ from ..utils import save_pipeline_flowchart
 from .prediction import predict_split
 from .plots import save_training_plots, save_reference_simpson_demo
 
+
+def volume_order_counts(edv, esv):
+    """Count finite volume pairs and those with ESV at least as large as EDV."""
+    edv, esv = np.asarray(edv), np.asarray(esv)
+    if edv.shape != esv.shape:
+        raise ValueError("EDV and ESV arrays must have the same shape")
+    comparable = np.isfinite(edv) & np.isfinite(esv)
+    return {
+        "esv_ge_edv": int(np.count_nonzero(comparable & (esv >= edv))),
+        "comparable": int(np.count_nonzero(comparable)),
+        "unavailable": int(comparable.size - np.count_nonzero(comparable)),
+    }
+
+
 def evaluate_test_split(model, test_loader, test_ds, device, config):
     output_dir = config.resolved_output_dir
     label = "validation" if config.validation_only else "test"
@@ -38,7 +52,7 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     print(f"{label.capitalize()} predictions generated:")
     for key in [
         "images", "masks_true", "masks_pred", "probs", "clinical_ef", "soft_ef",
-        "hard_edv_px3", "hard_esv_px3", "hard_ef",
+        "soft_edv_px3", "soft_esv_px3", "hard_edv_px3", "hard_esv_px3", "hard_ef",
     ]:
         print(f"  {key:16s}: {np.asarray(test_results[key]).shape}")
     print("  Hard-mask EF available:", int(np.isfinite(test_results["hard_ef"]).sum()), "/", len(test_ds))
@@ -72,7 +86,14 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     soft_pred = np.clip(test_results["soft_ef"], 0, 100)
     hard_pred = test_results["hard_ef"]
     valid_hard = np.isfinite(hard_pred)
-    soft_ef_mae = mean_absolute_error(clinical, soft_pred)
+    volume_diagnostics = {
+        mask: volume_order_counts(test_results[f"{mask}_edv_px3"], test_results[f"{mask}_esv_px3"])
+        for mask in ("soft", "hard")
+    }
+    for mask, counts in volume_diagnostics.items():
+        print(f"  {mask.capitalize()}-mask ESV >= EDV: {counts['esv_ge_edv']}/{counts['comparable']} comparable; unavailable: {counts['unavailable']}")
+    # Do not silently drop non-finite soft predictions from the aggregate.
+    soft_ef_mae = mean_absolute_error(clinical, soft_pred) if np.isfinite(soft_pred).all() else np.nan
     hard_ef_mae = mean_absolute_error(clinical[valid_hard], hard_pred[valid_hard]) if valid_hard.any() else np.nan
     hard_ef_rmse = (
         mean_squared_error(clinical[valid_hard], hard_pred[valid_hard]) ** 0.5
@@ -81,6 +102,8 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     hard_ef_r2 = r2_score(clinical[valid_hard], hard_pred[valid_hard]) if valid_hard.sum() > 1 else np.nan
     print("\nEF comparison against released clinical EF label:")
     print(f"  Soft-mask Simpson EF MAE: {soft_ef_mae:.2f} percentage points")
+    if not np.isfinite(soft_pred).all():
+        print("  Soft-mask EF MAE unavailable: non-finite predictions are present.")
     if valid_hard.sum() > 0:
         print(f"  Hard-mask Simpson EF MAE: {hard_ef_mae:.2f} percentage points")
         print(f"  Hard-mask EF RMSE       : {hard_ef_rmse:.2f} percentage points")
@@ -92,6 +115,8 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     results_table = test_results["meta"].copy()
     results_table["EF_clinical_pct"] = clinical
     results_table["EF_soft_simpson_pct"] = soft_pred
+    results_table["EDV_soft_pixel3"] = test_results["soft_edv_px3"]
+    results_table["ESV_soft_pixel3"] = test_results["soft_esv_px3"]
     results_table["EDV_hard_pixel3"] = test_results["hard_edv_px3"]
     results_table["ESV_hard_pixel3"] = test_results["hard_esv_px3"]
     results_table["EF_hard_simpson_pct"] = hard_pred
@@ -294,6 +319,7 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
         "soft_pred": soft_pred,
         "hard_pred": hard_pred,
         "valid_hard": valid_hard,
+        "volume_diagnostics": volume_diagnostics,
         "soft_ef_mae": soft_ef_mae,
         "hard_ef_mae": hard_ef_mae,
         "hard_ef_rmse": hard_ef_rmse,
@@ -328,6 +354,10 @@ def save_run_summary(model, model_source, prepared, best_val, metrics, device, c
         f"EF method: single-view {config.simpson_discs}-disc Simpson approximation from predicted binary LV masks",
         "EDV/ESV units: pixel^3 relative units (no physical pixel spacing in this dataset release)",
     ]
+    for mask, counts in metrics["volume_diagnostics"].items():
+        summary_lines.append(
+            f"{label} {mask}-mask ESV >= EDV: {counts['esv_ge_edv']}/{counts['comparable']} comparable; unavailable: {counts['unavailable']}"
+        )
     if valid_hard.sum() > 0:
         summary_lines.append(f"{label} hard-mask EF MAE (pp): {metrics['hard_ef_mae']:.4f}")
     summary_path = output_dir / "run_summary.txt"

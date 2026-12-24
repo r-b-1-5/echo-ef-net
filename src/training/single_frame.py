@@ -1,0 +1,233 @@
+"""Independent-frame segmentation training on the selected annotated ED/ES frames."""
+from __future__ import annotations
+
+from dataclasses import asdict
+import hashlib
+import json
+import random
+import subprocess
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, Dataset
+
+from ..data import prepare_splits
+from ..data.pairs import EchoNetPairs
+from ..models.unet import LocalUNet
+from ..progress import progress
+from ..utils import get_device, print_environment, save_training_pair_example, seed_everything
+
+
+class SingleFrameDataset(Dataset):
+    """Expose both frames of every prepared study without crossing split boundaries."""
+
+    def __init__(self, split_data, augment=False):
+        self.images = split_data["images"]
+        self.masks = split_data["masks"]
+        self.augment = augment
+        rows = []
+        for _, study in split_data["meta"].iterrows():
+            for phase in ("ED", "ES"):
+                rows.append({"FileName": study.get("FileName", study["key"]), "key": study["key"],
+                             "split": study["split"], "phase": phase,
+                             "frame": int(study[f"{phase}_frame"])})
+        self.meta = pd.DataFrame(rows)
+
+    def __len__(self):
+        return len(self.images) * 2
+
+    def __getitem__(self, index):
+        study, phase = divmod(index, 2)
+        image = self.images[study, phase].astype(np.float32) / 255.0
+        mask = self.masks[study, phase].astype(np.int64)
+        if self.augment and random.random() < 0.5:
+            image = image[:, ::-1].copy()
+            mask = mask[:, ::-1].copy()
+        return torch.from_numpy(image[None]), torch.from_numpy(mask)
+
+
+def single_frame_loss(logits, masks):
+    ce = F.cross_entropy(logits, masks)
+    foreground = logits.softmax(dim=1)[:, 1]
+    target = (masks == 1).float()
+    intersection = (foreground * target).sum(dim=(1, 2))
+    dice = (2 * intersection + 1) / (foreground.sum(dim=(1, 2)) + target.sum(dim=(1, 2)) + 1)
+    return ce + 1 - dice.mean(), ce, dice.mean()
+
+
+def build_single_frame_model(device, image_size):
+    source = Path(__file__).resolve().parents[1] / "models" / "unet.py"
+    provenance = {"architecture": "local_unet", "source": "src/models/unet.py",
+                  "revision": None, "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                  "contract": "single_frame", "input_channels": 1, "output_classes": 2}
+    model = LocalUNet(n_channels=1, n_classes=2, bilinear=True).to(device)
+    model.eval()
+    with torch.no_grad():
+        output = model(torch.zeros(1, 1, image_size, image_size, device=device))
+    if tuple(output.shape) != (1, 2, image_size, image_size):
+        raise RuntimeError(f"Unexpected single-frame model output: {tuple(output.shape)}")
+    return model, provenance
+
+
+def restore_single_frame_checkpoint(model, path, device, provenance, image_size):
+    checkpoint = torch.load(path, map_location=device)
+    if checkpoint.get("model_provenance") != provenance or checkpoint.get("image_size") != image_size:
+        raise ValueError("single-frame checkpoint model provenance or image size does not match")
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+    return checkpoint
+
+
+def _epoch(model, loader, device, config, optimizer=None, scaler=None):
+    training = optimizer is not None
+    model.train(training)
+    sums = np.zeros(3)
+    count = 0
+    with torch.set_grad_enabled(training):
+        for images, masks in progress(loader, config.progress, desc="Train frames" if training else "Validation frames", leave=False):
+            images, masks = images.to(device), masks.to(device)
+            if training:
+                optimizer.zero_grad(set_to_none=True)
+            with torch.cuda.amp.autocast(enabled=config.use_amp):
+                logits = model(images)
+            loss, ce, dice = single_frame_loss(logits.float(), masks)
+            if not torch.isfinite(loss):
+                raise RuntimeError("Non-finite single-frame segmentation loss")
+            if training:
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+            n = len(images)
+            sums += n * np.asarray([loss.item(), ce.item(), dice.item()])
+            count += n
+    if not count:
+        raise ValueError("No single-frame examples available")
+    return sums / count
+
+
+def _project_revision():
+    try:
+        root = Path(__file__).resolve().parents[2]
+        revision = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        dirty = bool(subprocess.check_output(["git", "-C", str(root), "status", "--porcelain"], text=True, stderr=subprocess.DEVNULL).strip())
+        return {"revision": revision, "dirty": dirty}
+    except (OSError, subprocess.CalledProcessError):
+        return {"revision": None, "dirty": None}
+
+
+def _evaluate(model, dataset, loader, device, config, split, output):
+    rows, intersection, predicted, actual = [], 0, 0, 0
+    model.eval()
+    with torch.no_grad():
+        offset = 0
+        for images, masks in progress(loader, config.progress, desc=f"Evaluate {split} frames", leave=False):
+            predictions = model(images.to(device)).argmax(dim=1).cpu().numpy().astype(bool)
+            targets = masks.numpy().astype(bool)
+            for pred, target in zip(predictions, targets):
+                inter = int((pred & target).sum())
+                npred, ntrue = int(pred.sum()), int(target.sum())
+                union = npred + ntrue - inter
+                dice = (2 * inter / (npred + ntrue)) if npred + ntrue else 1.0
+                iou = inter / union if union else 1.0
+                row = dataset.meta.iloc[offset].to_dict()
+                row.update(dice=dice, iou=iou, predicted_area_px=npred, reference_area_px=ntrue)
+                rows.append(row)
+                intersection += inter
+                predicted += npred
+                actual += ntrue
+                offset += 1
+    table = pd.DataFrame(rows)
+    table.to_csv(output / f"{split}_predictions.csv", index=False)
+    union = predicted + actual - intersection
+    metrics = {"frames": len(table), "global_dice": 2 * intersection / (predicted + actual) if predicted + actual else 1.0,
+               "global_iou": intersection / union if union else 1.0,
+               "mean_frame_dice": float(table.dice.mean()), "std_frame_dice": float(table.dice.std(ddof=0)),
+               "mean_frame_iou": float(table.iou.mean()), "std_frame_iou": float(table.iou.std(ddof=0))}
+    return metrics
+
+
+def _plots(model, eval_ds, device, history, config, output):
+    if config.plots != "on":
+        return
+    fig, ax = plt.subplots()
+    ax.plot(history["train_loss"], label="train")
+    ax.plot(history["val_loss"], label="validation")
+    ax.set(xlabel="Epoch (zero-based)", ylabel="CE + soft Dice loss", title="Single-frame training")
+    ax.legend()
+    fig.savefig(output / "training_curves.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    model.eval()
+    for index in range(min(config.max_plot_examples, len(eval_ds))):
+        image, mask = eval_ds[index]
+        with torch.no_grad():
+            pred = model(image.unsqueeze(0).to(device)).argmax(1)[0].cpu().numpy()
+        fig, axes = plt.subplots(1, 3, figsize=(9, 3))
+        for ax, overlay, title in zip(axes, (None, mask.numpy(), pred), ("Frame", "Reference", "Prediction")):
+            ax.imshow(image[0], cmap="gray")
+            if overlay is not None and overlay.any() and not overlay.all():
+                ax.contour(overlay, levels=[0.5], colors=["lime"])
+            ax.set_title(title)
+            ax.axis("off")
+        meta = eval_ds.meta.iloc[index]
+        fig.suptitle(f"{meta['key']} {meta['phase']} frame {meta['frame']}")
+        fig.savefig(output / f"frame_example_{index + 1}.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+
+def run_single_frame(config):
+    output = config.resolved_output_dir
+    seed_everything(config.seed)
+    device = get_device()
+    print_environment(config, device)
+    prepared = prepare_splits(config)
+    if config.plots == "on" and config.max_plot_examples > 0:
+        save_training_pair_example(EchoNetPairs(prepared["train"]), output)
+    names = ["train", "val"] + ([] if config.validation_only else ["test"])
+    datasets = {name: SingleFrameDataset(prepared[name], augment=(name == "train")) for name in names}
+    loaders = {name: DataLoader(datasets[name], batch_size=config.batch_size, shuffle=(name == "train"),
+                               num_workers=config.num_workers, pin_memory=(device.type == "cuda")) for name in names}
+    for name in names:
+        print(f"{name}: {len(prepared[name]['ef'])} usable studies, {len(datasets[name])} frames")
+    model, provenance = build_single_frame_model(device, config.image_size)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=3)
+    scaler = torch.cuda.amp.GradScaler(enabled=config.use_amp)
+    history = {"train_loss": [], "val_loss": [], "train_ce": [], "val_ce": [], "train_dice": [], "val_dice": [], "lr": []}
+    best = float("inf")
+    checkpoint_path = output / "best_single_frame_local_unet_echonet.pth"
+    revision = _project_revision()
+    for epoch in range(1, config.epochs + 1):
+        train = _epoch(model, loaders["train"], device, config, optimizer, scaler)
+        val = _epoch(model, loaders["val"], device, config)
+        scheduler.step(val[0])
+        for name, values in (("train", train), ("val", val)):
+            for metric, value in zip(("loss", "ce", "dice"), values):
+                history[f"{name}_{metric}"].append(float(value))
+        history["lr"].append(optimizer.param_groups[0]["lr"])
+        print(f"Epoch {epoch}/{config.epochs}: train loss={train[0]:.4f}, val loss={val[0]:.4f}, val soft Dice={val[2]:.4f}")
+        if val[0] < best:
+            best = float(val[0])
+            torch.save({"model_provenance": provenance, "initialization": "scratch", "image_size": config.image_size,
+                        "config": asdict(config), "project_revision": revision, "epoch": epoch,
+                        "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
+                        "best_val_total": best, "history": history}, checkpoint_path)
+    restore_single_frame_checkpoint(model, checkpoint_path, device, provenance, config.image_size)
+    torch.save(model.state_dict(), output / "best_single_frame_local_unet_echonet_state_dict.pth")
+    split = "validation" if config.validation_only else "test"
+    key = "val" if config.validation_only else "test"
+    metrics = _evaluate(model, datasets[key], loaders[key], device, config, split, output)
+    _plots(model, datasets[key], device, history, config, output)
+    summary = {"training_mode": "single_frame", "initialization": "scratch", "model_provenance": provenance,
+               "project_revision": revision, "config": asdict(config), "checkpoint": str(checkpoint_path),
+               "best_validation_loss": best, "usable_studies": {name: len(prepared[name]["ef"]) for name in names},
+               "usable_frames": {name: len(datasets[name]) for name in names}, "evaluated_split": split,
+               "segmentation_metrics": metrics, "note": "Validation evaluation also selects the checkpoint." if config.validation_only else "Test evaluation after validation checkpoint selection."}
+    (output / "run_summary.txt").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    return model, metrics
