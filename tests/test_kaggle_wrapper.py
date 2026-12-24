@@ -67,7 +67,8 @@ class KaggleWrapperTests(unittest.TestCase):
             cell = cell.replace("'architecture': 'local_unet'", "'architecture': 'deeplabv3_plus'", 1)
             scope = {"SMOKE_CONFIG": Path("configs/kaggle_smoke.json"),
                      "FULL_CONFIG": Path("configs/full.json"), "DATA_ROOT": root / "data",
-                     "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path}
+                     "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path,
+                     "PAIRED_INIT_CHECKPOINT": None}
             exec(compile(cell, "notebook settings", "exec"), scope)
             smoke = kaggle_smoke.load_config_settings(scope["SMOKE_RUN_CONFIG"])
             self.assertEqual(smoke["batch_size"], 2)
@@ -79,6 +80,24 @@ class KaggleWrapperTests(unittest.TestCase):
             self.assertTrue(resolved.validation_only)
             self.assertEqual(resolved.architecture, "deeplabv3_plus")
             self.assertTrue(scope["FULL_RUN_CONFIG"].is_file())
+
+    def test_notebook_passes_paired_checkpoint_to_both_single_frame_runs(self):
+        notebook = json.loads(Path("notebooks/01_kaggle_training.ipynb").read_text(encoding="utf-8"))
+        cell = next("".join(c["source"]) for c in notebook["cells"]
+                    if c["cell_type"] == "code" and "SMOKE_OVERRIDES =" in "".join(c["source"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cell = cell.replace('/kaggle/working/echo_ef_', str(root / 'echo_ef_').replace('\\', '/'))
+            checkpoint = root / "paired.pth"
+            scope = {"SMOKE_CONFIG": Path("configs/single_frame_kaggle_smoke.yaml"),
+                     "FULL_CONFIG": Path("configs/single_frame_full.yaml"), "DATA_ROOT": root / "data",
+                     "SMOKE_OUTPUT": root / "smoke", "FULL_OUTPUT": root / "full", "Path": Path,
+                     "PAIRED_INIT_CHECKPOINT": checkpoint}
+            exec(compile(cell, "notebook settings", "exec"), scope)
+            for name in ("SMOKE_RUN_CONFIG", "FULL_RUN_CONFIG"):
+                settings = kaggle_smoke.load_config_settings(scope[name])
+                self.assertEqual(settings["paired_init_checkpoint"], str(checkpoint))
+                self.assertEqual(settings["training_mode"], "single_frame")
 
     def test_smoke_forces_validation_only_and_full_requires_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp:

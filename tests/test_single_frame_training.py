@@ -16,11 +16,44 @@ import torch
 
 from src.config import RunConfig, config_from_args
 from src.data import prepare_splits
-from src.training.single_frame import SingleFrameDataset, restore_single_frame_checkpoint
+from src.training.single_frame import (SingleFrameDataset, initialize_from_paired_checkpoint,
+                                       restore_single_frame_checkpoint)
 from src.models.unet import LocalUNet
 
 
 class SingleFrameTrainingTests(unittest.TestCase):
+    def test_paired_initialization_maps_outputs_and_validates_checkpoint(self):
+        torch.set_num_threads(1)
+        source = Path(__file__).resolve().parents[1] / "src" / "models" / "unet.py"
+        import hashlib
+        sha = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        provenance = {"architecture": "local_unet", "source": "src/models/unet.py", "revision": None, "sha256": sha}
+        paired = LocalUNet(2, 4, bilinear=True).eval()
+        single = LocalUNet(1, 2, bilinear=True).eval()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "paired.pth"
+            checkpoint = {"model_provenance": provenance, "model_state_dict": paired.state_dict(), "epoch": 3}
+            torch.save(checkpoint, path)
+            info = initialize_from_paired_checkpoint(single, path, 32)
+            self.assertEqual(info["source_image_size_status"], "unknown")
+            self.assertEqual(info["source_epoch"], 3)
+            x = torch.randn(1, 1, 32, 32)
+            with torch.no_grad():
+                out = paired(torch.cat([x, x], dim=1))
+                expected = (out[:, :2] + out[:, 2:]) / 2
+                torch.testing.assert_close(single(x), expected, atol=1e-5, rtol=1e-5)
+            checkpoint["image_size"] = 64
+            torch.save(checkpoint, path)
+            with self.assertRaisesRegex(ValueError, "image size does not match"):
+                initialize_from_paired_checkpoint(single, path, 32)
+            checkpoint["image_size"] = 32
+            checkpoint["model_provenance"] = dict(provenance, architecture="other")
+            torch.save(checkpoint, path)
+            with self.assertRaisesRegex(ValueError, "matching local U-Net"):
+                initialize_from_paired_checkpoint(single, path, 32)
+        with self.assertRaisesRegex(ValueError, "requires single_frame"):
+            config_from_args(["--paired-init-checkpoint", "paired.pth"])
+
     def test_paired_is_default(self):
         self.assertEqual(config_from_args([]).training_mode, "paired")
         self.assertEqual(config_from_args(["--training-mode", "single_frame"]).training_mode, "single_frame")

@@ -1,6 +1,6 @@
 # Single-frame segmentation and video review plan
 
-Status: single-frame training, video inference, beat selection and study-level EF evaluation are implemented for development use. See the [training record](session_logs/2026-12-24-single-frame-training.md) and [video workflow record](session_logs/2026-12-24-single-frame-video-workflow.md) for verification, remaining limitations and real-data validation needs.
+Status: single-frame training, video inference, beat selection and study-level EF evaluation are implemented for development use. See the [training record](session_logs/2026-12-24-single-frame-training.md), [paired-initialization record](session_logs/2026-12-24-single-frame-paired-initialization.md) and [video workflow record](session_logs/2026-12-24-single-frame-video-workflow.md) for verification, remaining limitations and real-data validation needs.
 
 ## Goal
 
@@ -9,7 +9,7 @@ Replace `notebooks/03_kaggle_trace_video.ipynb` with a thin Kaggle workflow that
 ## Method
 
 1. Reuse study preparation and its annotated ED/ES selection. Treat each eligible annotated frame as a single grayscale training example with its LV mask. Retain study ID, split, phase and frame index. Train a one-input, two-class local U-Net using cross-entropy and Dice loss, selecting the checkpoint on validation segmentation loss. The paired EF loss does not apply to an independent frame.
-2. Train the single-frame U-Net from scratch. Paired-checkpoint initialization is deferred and outside the current scope.
+2. Train the single-frame U-Net from scratch by default, or initialize from a compatible paired local U-Net checkpoint as described in [methodology](../../methodology.md#single-frame-training).
 3. Apply the single-frame checkpoint to every decoded frame in batches. Preserve frame indices and frame rate. Extract LV mask area and retain raw and smoothed curves. Intermediate-phase predictions are extrapolations from ED/ES supervision and require review.
 4. Detect candidate local maxima and following minima within individual cycles. ED–ES–ED–ES produces two pairs, ED₁–ES₁ and ED₂–ES₂; an isolated trailing ED is discarded as an incomplete cycle. Configure smoothing, minimum separation, prominence and timing constraints in seconds where frame rate is available. Select settings on development data, account for missing or invalid frames, and record accepted and rejected candidates with reasons. Flag incomplete boundary cycles and ambiguous detections. A bounded prefix represents only the decoded portion.
 5. Select the EF source in the notebook's YAML configuration: `single_frame` uses single-frame masks at the selected frames; `paired` requires a separately supplied compatible paired checkpoint and predicts both masks from the selected pair. Both use the hard-mask single-view Simpson calculation. Do not exclude estimates solely because ESV ≥ EDV; retain existing checks for unavailable or non-finite estimates. Record invalid estimates and reasons, and label contours and EF by model. The single-frame checkpoint remains necessary for video inference and selection in paired mode. Use released clinical EF as a study-level comparison, not a per-beat reference.
@@ -17,7 +17,7 @@ Replace `notebooks/03_kaggle_trace_video.ipynb` with a thin Kaggle workflow that
 
 ## Integration
 
-- Extend `python -m src.train` and `src/config.py` to dispatch to separate paired and single-frame training implementations, sharing utilities where appropriate. Preserve paired training as the default and retain checkpoint compatibility. Expose settings in YAML/JSON presets and CLI overrides. Record input/output contract, scratch initialization, image size, settings, source revision, seed and checkpoint provenance.
+- Extend `python -m src.train` and `src/config.py` to dispatch to separate paired and single-frame training implementations, sharing utilities where appropriate. Preserve paired training as the default and retain checkpoint compatibility. Expose settings in YAML/JSON presets and CLI overrides. Record input/output contract, initialization, image size, settings, source revision, seed and checkpoint provenance.
 - Expose the video workflow through a reusable project entry point with paths provided by CLI. Notebook 3 selects a single-frame checkpoint or training, configures the EF source and any required paired checkpoint, calls entry points, and previews outputs. Provide a bounded smoke run and explicit full-training/full-video opt-in, with video review limits configured independently. Let users choose the number of videos to process and preview and optionally select study IDs. Keep the existing paired sensitivity CLI available independently.
 - Add a one-study path using shared preparation and trace logic. For development, use training or validation studies and preserve the official test split until choices are fixed.
 - Update README and methodology when implemented, documenting the new loss, initialization, selection rules, units, limitations and commands. Record runs and provenance in a dated session log.

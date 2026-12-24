@@ -117,7 +117,7 @@ This smoke run checks the pipeline; it is not a performance benchmark.
 
 ### Train a single-frame U-Net
 
-The independent-frame workflow trains a local U-Net from scratch on the selected annotated ED and ES frames. Paired training remains the default. For a bounded validation-only run:
+The independent-frame workflow trains a local U-Net on the selected annotated ED and ES frames. It starts from scratch by default; optionally initialize it from a compatible paired local U-Net checkpoint with `--paired-init-checkpoint /path/to/best_local_unet_echonet.pth`. Paired training remains the default. For a bounded validation-only run:
 
 ```bash
 python -m src.train --config configs/single_frame_kaggle_smoke.yaml --data-root /path/to/echonet-dynamic --output-dir ./single_frame_pilot
@@ -127,15 +127,15 @@ Use `configs/single_frame_full.yaml` for a full run, or `--training-mode single_
 
 ## Run on Kaggle
 
-Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. Set `TRAINING_MODE = "single_frame"` for the independent-frame presets; the default is `"paired"`. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
+Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. Set `TRAINING_MODE = "single_frame"` for the independent-frame presets; the default is `"paired"`. To fine-tune from a prior paired run, attach its output and set `PAIRED_INIT_CHECKPOINT` to its full checkpoint file, for example `/kaggle/input/YOUR_PAIRED_OUTPUT/echo_ef_full_01/best_local_unet_echonet.pth`. Leave it `None` for scratch training. Smoke and full runs initialize independently from that file. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
 
 Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the notebook's experiment settings cell to change training, model, and diagnostic parameters in Kaggle. The dictionaries override their selected YAML presets; remove a key to inherit it from the preset. Run that cell again after edits and check the printed resolved settings. Generated YAML files are kept in `/kaggle/working` outside the clean checkout. Dataset and output paths are set separately in the checkout cell; `None` split limits mean all rows in that split.
 
-The bounded default uses `configs/kaggle_smoke.yaml`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
+The bounded default uses `configs/kaggle_smoke.yaml` for paired mode or `configs/single_frame_kaggle_smoke.yaml` for single-frame mode, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
 
 Set `KEEP_MODEL_FILES = False` in the notebook to remove the checkpoint and state dictionary after a successful smoke or full run. Results, logs and provenance remain; the summary can still mention the removed checkpoint path. Keep model files if you intend to reuse the model for inference. The wrapper also exposes this choice as `--discard-model-files`.
 
-The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted runs are documented in [results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24).
+The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` or `configs/single_frame_full.yaml`, according to the selected mode, and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted runs are documented in [results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24).
 
 The bounded wrapper can also be run directly:
 
@@ -155,13 +155,13 @@ The trace uses the training preprocessing and writes `trace.json` and, for a usa
 
 ### Review single-frame predictions across videos
 
-Use a scratch-trained single-frame checkpoint and the bounded development settings in `configs/video_smoke.yaml`:
+Use a single-frame checkpoint and the bounded development settings in `configs/video_smoke.yaml`:
 
 ```bash
 python -m src.video_workflow --config configs/video_smoke.yaml --data-root /path/to/echonet --checkpoint /path/to/best_single_frame_local_unet_echonet.pth --output-dir ./video_review
 ```
 
-The default processes up to three validation videos and 120 frames each. Edit the YAML to select study IDs, change limits, tune detection settings or choose `ef_source: paired`; the latter also requires `--paired-checkpoint` and, for Milesial, `--model-repo`. Use `--video /path/to/video.avi` in place of `--data-root` for an unlabeled video. The output includes frame and beat tables, selected-pair overlays, area plots, bounded review videos, trace metadata and cohort EF summaries. Review videos use the single-frame contour; pair overlays use the chosen EF model. The notebook [`03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) can load or train a checkpoint and has separate full-training and full-video opt-ins. The official test split is reserved for final evaluation.
+The default processes up to three validation videos and 120 frames each. Edit the YAML to select study IDs, change limits, tune detection settings or choose `ef_source: paired`; the latter also requires `--paired-checkpoint` and, for Milesial, `--model-repo`. Use `--video /path/to/video.avi` in place of `--data-root` for an unlabeled video. The output includes frame and beat tables, selected-pair overlays, area plots, bounded review videos, trace metadata and cohort EF summaries. Review videos use the single-frame contour; pair overlays use the chosen EF model. The notebook [`03_kaggle_trace_video.ipynb`](notebooks/03_kaggle_trace_video.ipynb) can load a single-frame checkpoint or train one from scratch and has separate full-training and full-video opt-ins. To use paired initialization, train with notebook 1 first and load its single-frame checkpoint in notebook 3; notebook 3's paired checkpoint setting selects the separate EF model. The official test split is reserved for final evaluation.
 
 The selection settings and intermediate-frame predictions have not been validated on real videos. A bounded prefix represents only the decoded portion; invalid frame rates prevent time-based selection. Clinical EF is a study-level comparison, and estimated volumes are relative pixel³. See [methodology](methodology.md#single-frame-video-inference-and-beat-selection).
 

@@ -27,6 +27,7 @@ class RunConfig:
     architecture: str = "local_unet"
     training_mode: str = "paired"
     model_repo: Optional[str] = None
+    paired_init_checkpoint: Optional[str] = None
     seed: int = 42
     image_size: int = 112
     batch_size: int = 8
@@ -56,6 +57,8 @@ class RunConfig:
             raise ValueError("training_mode must be paired or single_frame")
         if self.training_mode == "single_frame" and (self.architecture != "local_unet" or self.model_repo is not None):
             raise ValueError("single_frame training requires local_unet and no model_repo")
+        if self.paired_init_checkpoint is not None and self.training_mode != "single_frame":
+            raise ValueError("paired_init_checkpoint requires single_frame training")
         if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
             raise ValueError("invalid progress or plot settings")
         if self.architecture not in ("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"):
@@ -110,6 +113,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"), default="local_unet")
     parser.add_argument("--training-mode", choices=("paired", "single_frame"), default="paired", help="Choose paired ED/ES or independent single-frame segmentation training.")
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
+    parser.add_argument("--paired-init-checkpoint", help="Paired local U-Net checkpoint to initialize single-frame training; omit for scratch training")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=112)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -180,6 +184,7 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
         architecture=parsed.architecture,
         training_mode=parsed.training_mode,
         model_repo=parsed.model_repo,
+        paired_init_checkpoint=parsed.paired_init_checkpoint,
         seed=parsed.seed,
         image_size=parsed.image_size,
         batch_size=parsed.batch_size,

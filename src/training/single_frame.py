@@ -82,6 +82,54 @@ def restore_single_frame_checkpoint(model, path, device, provenance, image_size)
     return checkpoint
 
 
+def initialize_from_paired_checkpoint(model, path, image_size):
+    """Transfer a paired local U-Net to the single-frame model, without optimizer state."""
+    path = Path(path).resolve()
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    if not isinstance(checkpoint, dict):
+        raise ValueError("paired initialization requires a full checkpoint")
+    provenance = checkpoint.get("model_provenance")
+    source = (Path(__file__).resolve().parents[1] / "models" / "unet.py").read_bytes().replace(b"\r\n", b"\n")
+    source_hashes = {hashlib.sha256(source).hexdigest(),
+                     hashlib.sha256(source.replace(b"\n", b"\r\n")).hexdigest()}
+    if (not isinstance(provenance, dict) or provenance.get("architecture") != "local_unet"
+            or provenance.get("source") != "src/models/unet.py"
+            or provenance.get("sha256") not in source_hashes
+            or provenance.get("contract") == "single_frame"):
+        raise ValueError("paired checkpoint must use the matching local U-Net source")
+    recorded_size = checkpoint.get("image_size")
+    if recorded_size is not None and (not isinstance(recorded_size, int) or isinstance(recorded_size, bool) or recorded_size <= 0):
+        raise ValueError("paired checkpoint image size must be a positive integer")
+    if recorded_size is not None and recorded_size != image_size:
+        raise ValueError("paired checkpoint image size does not match training image size")
+    state = checkpoint.get("model_state_dict")
+    if not isinstance(state, dict):
+        raise ValueError("paired initialization requires a full checkpoint with model_state_dict")
+    first, head_weight, head_bias = "inc.double_conv.0.weight", "outc.conv.weight", "outc.conv.bias"
+    target = model.state_dict()
+    if (set(state) != set(target) or any(not isinstance(value, torch.Tensor) for value in state.values())
+            or state[first].shape != (64, 2, 3, 3)
+            or state[head_weight].shape != (4, 64, 1, 1) or state[head_bias].shape != (4,)):
+        raise ValueError("paired checkpoint has incompatible model tensors")
+    transferred = dict(state)
+    transferred[first] = state[first].sum(dim=1, keepdim=True)
+    transferred[head_weight] = (state[head_weight][:2] + state[head_weight][2:]) / 2
+    transferred[head_bias] = (state[head_bias][:2] + state[head_bias][2:]) / 2
+    try:
+        model.load_state_dict(transferred, strict=True)
+    except RuntimeError as exc:
+        raise ValueError("paired checkpoint has incompatible model tensors") from exc
+    return {"method": "paired_local_unet", "checkpoint": str(path), "sha256": digest.hexdigest(),
+            "source_provenance": provenance, "source_epoch": checkpoint.get("epoch"),
+            "source_image_size": recorded_size,
+            "source_image_size_status": "matched" if recorded_size is not None else "unknown",
+            "mapping": "sum ED/ES input kernels; average ED/ES class head weights and biases; copy remaining tensors"}
+
+
 def _epoch(model, loader, device, config, optimizer=None, scaler=None):
     training = optimizer is not None
     model.train(training)
@@ -185,6 +233,10 @@ def run_single_frame(config):
     seed_everything(config.seed)
     device = get_device()
     print_environment(config, device)
+    model, provenance = build_single_frame_model(device, config.image_size)
+    initialization = (initialize_from_paired_checkpoint(model, config.paired_init_checkpoint, config.image_size)
+                      if config.paired_init_checkpoint else "scratch")
+    print("Initialization:", initialization)
     prepared = prepare_splits(config)
     if config.plots == "on" and config.max_plot_examples > 0:
         save_training_pair_example(EchoNetPairs(prepared["train"]), output)
@@ -194,7 +246,6 @@ def run_single_frame(config):
                                num_workers=config.num_workers, pin_memory=(device.type == "cuda")) for name in names}
     for name in names:
         print(f"{name}: {len(prepared[name]['ef'])} usable studies, {len(datasets[name])} frames")
-    model, provenance = build_single_frame_model(device, config.image_size)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=3)
     scaler = torch.cuda.amp.GradScaler(enabled=config.use_amp)
@@ -213,7 +264,7 @@ def run_single_frame(config):
         print(f"Epoch {epoch}/{config.epochs}: train loss={train[0]:.4f}, val loss={val[0]:.4f}, val soft Dice={val[2]:.4f}")
         if val[0] < best:
             best = float(val[0])
-            torch.save({"model_provenance": provenance, "initialization": "scratch", "image_size": config.image_size,
+            torch.save({"model_provenance": provenance, "initialization": initialization, "image_size": config.image_size,
                         "config": asdict(config), "project_revision": revision, "epoch": epoch,
                         "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
                         "best_val_total": best, "history": history}, checkpoint_path)
@@ -223,7 +274,7 @@ def run_single_frame(config):
     key = "val" if config.validation_only else "test"
     metrics = _evaluate(model, datasets[key], loaders[key], device, config, split, output)
     _plots(model, datasets[key], device, history, config, output)
-    summary = {"training_mode": "single_frame", "initialization": "scratch", "model_provenance": provenance,
+    summary = {"training_mode": "single_frame", "initialization": initialization, "model_provenance": provenance,
                "project_revision": revision, "config": asdict(config), "checkpoint": str(checkpoint_path),
                "best_validation_loss": best, "usable_studies": {name: len(prepared[name]["ef"]) for name in names},
                "usable_frames": {name: len(datasets[name]) for name in names}, "evaluated_split": split,
