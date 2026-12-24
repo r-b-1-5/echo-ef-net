@@ -229,6 +229,7 @@ def _plots(model, eval_ds, device, history, config, output):
 
 
 def run_single_frame(config):
+    from .early_stopping import EarlyStopping
     output = config.resolved_output_dir
     seed_everything(config.seed)
     device = get_device()
@@ -251,11 +252,13 @@ def run_single_frame(config):
     scaler = torch.cuda.amp.GradScaler(enabled=config.use_amp)
     history = {"train_loss": [], "val_loss": [], "train_ce": [], "val_ce": [], "train_dice": [], "val_dice": [], "lr": []}
     best = float("inf")
+    early_stopping = EarlyStopping(config.early_stopping, config.early_stopping_patience)
     checkpoint_path = output / "best_single_frame_local_unet_echonet.pth"
     revision = _project_revision()
     for epoch in range(1, config.epochs + 1):
         train = _epoch(model, loaders["train"], device, config, optimizer, scaler)
         val = _epoch(model, loaders["val"], device, config)
+        should_stop = early_stopping.update(val[0])
         scheduler.step(val[0])
         for name, values in (("train", train), ("val", val)):
             for metric, value in zip(("loss", "ce", "dice"), values):
@@ -268,6 +271,9 @@ def run_single_frame(config):
                         "config": asdict(config), "project_revision": revision, "epoch": epoch,
                         "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
                         "best_val_total": best, "history": history}, checkpoint_path)
+        if should_stop:
+            print(f"Early stopping after epoch {epoch}: validation loss did not improve for {config.early_stopping_patience} epochs.")
+            break
     restore_single_frame_checkpoint(model, checkpoint_path, device, provenance, config.image_size)
     torch.save(model.state_dict(), output / "best_single_frame_local_unet_echonet_state_dict.pth")
     split = "validation" if config.validation_only else "test"

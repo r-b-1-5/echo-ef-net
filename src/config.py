@@ -32,6 +32,8 @@ class RunConfig:
     image_size: int = 112
     batch_size: int = 8
     epochs: int = 50
+    early_stopping: bool = False
+    early_stopping_patience: int = 10
     learning_rate: float = 1e-4
     weight_decay: float = 1e-5
     num_workers: int = 0
@@ -73,6 +75,10 @@ class RunConfig:
             raise ValueError("batch_size must be positive")
         if self.epochs <= 0:
             raise ValueError("epochs must be positive")
+        if not isinstance(self.early_stopping, bool):
+            raise ValueError("early_stopping must be a boolean")
+        if isinstance(self.early_stopping_patience, bool) or not isinstance(self.early_stopping_patience, int) or self.early_stopping_patience <= 0:
+            raise ValueError("early_stopping_patience must be a positive integer")
         if self.learning_rate <= 0:
             raise ValueError("learning_rate must be positive")
         if self.num_workers < 0:
@@ -118,6 +124,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image-size", type=int, default=112)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--early-stopping", action=argparse.BooleanOptionalAction, default=False,
+                        help="Stop after consecutive epochs without validation loss improvement.")
+    parser.add_argument("--early-stopping-patience", type=int, default=10)
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-5)
     parser.add_argument("--num-workers", type=int, default=0,
@@ -189,6 +198,8 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
         image_size=parsed.image_size,
         batch_size=parsed.batch_size,
         epochs=parsed.epochs,
+        early_stopping=parsed.early_stopping,
+        early_stopping_patience=parsed.early_stopping_patience,
         learning_rate=parsed.learning_rate,
         weight_decay=parsed.weight_decay,
         num_workers=parsed.num_workers,

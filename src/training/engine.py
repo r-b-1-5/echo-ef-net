@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from .objectives import combined_objective
+from .early_stopping import EarlyStopping
 from ..progress import progress
 
 
@@ -90,6 +91,7 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
         "lr": [],
     }
     best_val = float("inf")
+    early_stopping = EarlyStopping(config.early_stopping, config.early_stopping_patience)
     best_checkpoint = config.resolved_output_dir / f"best_{config.architecture}_echonet.pth"
 
     print("Starting training")
@@ -107,6 +109,7 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
         val_metrics, _, _ = run_one_epoch(
             model, val_loader, device, optimizer, scaler, config, training=False
         )
+        should_stop = early_stopping.update(val_metrics["total"])
         scheduler.step(val_metrics["total"])
         current_lr = optimizer.param_groups[0]["lr"]
 
@@ -144,6 +147,10 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
                 f"  >>> Best checkpoint saved: {best_checkpoint.name} "
                 f"(val total={best_val:.4f})"
             )
+
+        if should_stop:
+            print(f"Early stopping after epoch {epoch}: validation loss did not improve for {config.early_stopping_patience} epochs.")
+            break
 
     print("\nTraining completed.")
     print("Best validation combined loss:", f"{best_val:.4f}")

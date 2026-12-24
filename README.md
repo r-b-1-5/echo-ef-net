@@ -181,6 +181,8 @@ The main defaults match the original notebook and are defined in `src/config.py`
 
 Run `python -m src.train --help` for all options and defaults.
 
+Early stopping is disabled by default for every paired architecture and the single-frame U-Net. To enable it, set `early_stopping: true` and optionally `early_stopping_patience: 10` in the YAML preset, or pass `--early-stopping --early-stopping-patience 10`. Training stops after the configured number of consecutive epochs without a strict improvement in validation loss; the default patience is 10. The best validation checkpoint is still restored for evaluation. Set these keys in the Kaggle notebook overrides for each run you want to stop early; a short smoke run may finish before patience is reached.
+
 Use `--validation-only` for a train/validation development run, `--progress auto|on|off` to control progress bars, `--plots off` to suppress figures, and `--max-plot-examples N` to bound study examples. Summaries, predictions and checkpoints are still saved with plots disabled. Auto progress hides bars when output is redirected.
 
 ## Code organization

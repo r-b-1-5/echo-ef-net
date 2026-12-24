@@ -1,0 +1,9 @@
+# Configurable early stopping — 2026-12-24
+
+Added opt-in validation-loss early stopping to paired training for all supported architectures and single-frame U-Net training. Patience defaults to 10; ties count as non-improvements, and the existing best checkpoint is restored. YAML/JSON presets and training-capable Kaggle notebooks expose the settings. A non-finite validation loss now fails explicitly in both loops, including when stopping is disabled. See [methodology](../../../methodology.md#training-and-evaluation).
+
+Four focused tests passed using scripted epoch losses to check patience, reset, disabled behavior and checkpoint selection in both workflows and all four paired architecture settings. They do not exercise those architectures' actual forward passes. Both notebooks parse and their code cells compile locally. After an initial interrupted attempt, the full CPU suite completed with 49 tests passing in 151 seconds, using the prepared local dependency paths.
+
+Ran one-epoch validation-only CPU checks through `python -m src.train` for paired local U-Net and scratch single-frame U-Net on synthetic data in `echonet_results/structure-review-pilot/data`, using revision `7e5cb5316dda86b742051ccd116f6fb778abcbbe` with a dirty working tree, seed 42, 32-pixel images, batch size 2, AMP disabled, and early stopping enabled with patience 1. Each had 2 usable train and 2 validation studies; the single-frame run had 4 frames per split. Both saved and restored a checkpoint and produced validation artifacts in `echonet_results/early-stopping-paired-synthetic-2026-12-24/` and `echonet_results/early-stopping-single-frame-synthetic-2026-12-24/`. One epoch cannot trigger stopping; these synthetic checks establish execution, not performance.
+
+No real-data, GPU, full-training or hosted Kaggle run was performed. Validation metrics from these smoke runs are not held-out results.
