@@ -133,7 +133,7 @@ Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the noteb
 
 The bounded default uses `configs/kaggle_smoke.yaml`, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
 
-The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. A hosted run is documented in [results](docs/results.md#kaggle-u-net-held-out-test--2026-12-20).
+The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted runs are documented in [results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24).
 
 The bounded wrapper can also be run directly:
 
@@ -195,7 +195,7 @@ exports. Focused regression tests live in `tests/` and run with
 Bounded CPU runs on synthetic videos have exercised the local U-Net and an actual
 Milesial checkout, including checkpoint restoration and a seven-disc hard-mask
 check. See the [verification record](docs/development/session_logs/2026-12-20-config-external-unet-pilot.md)
-for settings, artifacts, and limitations. The [Kaggle run record](docs/results.md#kaggle-u-net-held-out-test--2026-12-20) reports held-out results from the saved notebook output.
+for settings, artifacts, and limitations. The [Kaggle run record](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24) reports held-out results for four paired-frame models.
 
 ## Outputs
 

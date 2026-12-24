@@ -41,7 +41,27 @@ For the experimental `EF < 50%` task, the notebook reports accuracy 0.8942, prec
 
 The notebook also records a separate one-epoch, bounded train/validation smoke run; its validation metrics are development diagnostics and are not included above. The notebook lists a checkpoint, provenance, run log, summary, and predictions under `/kaggle/working/echo_ef_full_01/`, but only the executed notebook is present in the local intake directory. Metrics and coverage therefore come from its saved output and cannot yet be checked against the separate files. The intake directory is Git-ignored. The historical results above lack their original artifacts, so matching cohort membership or direct parity cannot be established.
 
-U-Net++ and nnU-Net have no recorded runs. The [synthetic pipeline checks](development/session_logs/2026-12-20-trace-diagnostics-validation-pilot.md) establish execution on generated videos.
+### Kaggle paired-frame held-out tests — 2026-12-24
+
+Four full runs used EchoNet-Dynamic `mahnurrahman/echonet-dynamic` version 1 and project revision `e9fe820dff0a2037ba85e7555e87c0373845a64c`. The saved provenance records seed 42, 112 × 112 images, batch size 8, 50 epochs, AdamW with learning rate 0.0001 and weight decay 0.00001, EF loss weight 1, and 20 Simpson discs. Logs report a Tesla T4, CUDA and AMP. Each run restored its best combined-validation-loss checkpoint before test evaluation. The recorded usable train/validation/test counts were 7,460/1,288/1,276 studies; the test set comprises 2,552 paired frames.
+
+| Model | Global Dice | Global IoU | Per-frame Dice, mean ± SD | Per-frame IoU, mean ± SD |
+|---|---:|---:|---:|---:|
+| Local U-Net | 0.930874 | 0.870686 | 0.925806 ± 0.037825 | 0.864002 ± 0.061057 |
+| U-Net++ | 0.928704 | 0.866898 | 0.922787 ± 0.045350 | 0.859404 ± 0.066955 |
+| nnU-Net-derived 2D | 0.925852 | 0.861940 | 0.920569 ± 0.042823 | 0.855478 ± 0.067149 |
+| DeepLabV3+ | 0.922948 | 0.856920 | 0.917375 ± 0.042168 | 0.849959 ± 0.066924 |
+
+| Model | Soft EF MAE (pp) | Hard EF MAE (pp) | Hard EF RMSE (pp) | Valid hard EF |
+|---|---:|---:|---:|---:|
+| Local U-Net | 4.4924 | 4.5895 | 6.34 | 1,276/1,276 |
+| U-Net++ | 4.5918 | 4.7234 | 6.47 | 1,275/1,276 |
+| nnU-Net-derived 2D | 4.7200 | 4.9152 | 6.67 | 1,276/1,276 |
+| DeepLabV3+ | 4.9213 | 4.8926 | 6.75 | 1,276/1,276 |
+
+The four prediction tables contain the same 1,276 unique test study IDs; hard EF MAE was checked against the saved predictions. U-Net++ has one unavailable hard EF estimate, so its hard EF metrics use a different denominator. These are single-seed results on one held-out split, without uncertainty estimates or external validation. EF is compared with released clinical labels; the single-view estimate and relative pixel³ volumes have the limitations described in [methodology](../methodology.md#limitations-and-interpretation). The nnU-Net-derived model is a fixed `dynamic-network-architectures` 0.3.1 `PlainConvUNet`, not the full self-configuring framework.
+
+Local model sources and SHA-256 hashes are recorded in each run summary. The Git-ignored intake directory [`echonet_results/kaggle_paired_frames_run_24-12/`](../echonet_results/kaggle_paired_frames_run_24-12/) contains each executed notebook and `<model>/echo_ef_full_01/` with provenance, log, predictions, checkpoint and plots. Separate smoke runs are validation-only and are excluded from the tables. These runs predate the current volume-order diagnostic; their summaries do not report it. No models were rerun for this documentation update.
 
 For new runs, use one row per model and run in the segmentation table. Include global foreground Dice and IoU, per-frame mean ± SD Dice and IoU, and evaluated study and frame counts. Report soft-mask and hard-mask EF errors with explicit labels and give the valid hard-mask count and denominator. Keep validation-only smoke metrics out of held-out test comparisons.
 
