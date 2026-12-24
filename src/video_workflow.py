@@ -23,6 +23,12 @@ DEFAULTS = {'split': 'val', 'max_videos': 3, 'max_frames': 120, 'batch_size': 16
             'task_ef_threshold': 50, 'max_review_videos': 3, 'progress': 'auto',
             'beat_selection': {}}
 
+CANDIDATE_COLUMNS = ['frame_index', 'phase', 'area', 'prominence', 'status', 'reason', 'segment']
+BEAT_COLUMNS = ['ed_frame', 'es_frame', 'ed_area', 'es_area', 'ed_es_seconds', 'ambiguous',
+                'hard_edv_px3', 'hard_esv_px3', 'hard_ef', 'failure_reason',
+                'soft_edv_px3', 'soft_esv_px3', 'soft_ef', 'soft_failure_reason']
+FRAME_METRIC_COLUMNS = ['phase', 'frame', 'intersection', 'predicted', 'reference', 'dice', 'iou']
+
 
 def _clean(value):
     if isinstance(value, dict):
@@ -94,20 +100,25 @@ def run_study(study, out, model, paired, device, size, config):
     pd.DataFrame({'frame': video['indices'], 'time_s': video['indices'] / video['fps'] if video['fps'] else np.nan,
                   'area_px': video['areas'], 'smoothed_area_px': selection['smoothed_areas'],
                   'valid': video['valid']}).to_csv(out / 'frames.csv', index=False)
-    pd.DataFrame(selection['candidates']).to_csv(out / 'candidates.csv', index=False)
+    pd.DataFrame(selection['candidates'], columns=CANDIDATE_COLUMNS).to_csv(out / 'candidates.csv', index=False)
     pairs, pair_masks = [], []
     for pair in selection['pairs']:
         ed, es = pair['ed_frame'], pair['es_frame']
+        prediction_error = None
         if paired is None:
             masks, probs = video['masks'][[ed, es]], video['probabilities'][[ed, es]]
         else:
             try:
                 masks, probs = predict_pair(paired, video['frames'][ed], video['frames'][es], device)
-            except ValueError:
+            except ValueError as exc:
+                prediction_error = str(exc)
                 masks = probs = np.full((2, size, size), np.nan)
-        pairs.append({**pair, **evaluate_pair(masks, probs, config['simpson_discs'], config['soft_ef'])})
+        result = evaluate_pair(masks, probs, config['simpson_discs'], config['soft_ef'])
+        if prediction_error:
+            result['failure_reason'] = 'paired prediction: ' + prediction_error
+        pairs.append({**pair, **result})
         pair_masks.append(np.nan_to_num(masks).astype(bool))
-    pd.DataFrame(pairs).to_csv(out / 'beats.csv', index=False)
+    pd.DataFrame(pairs, columns=BEAT_COLUMNS).to_csv(out / 'beats.csv', index=False)
     summary = summarize_study(pairs)
     report = {k: v for k, v in study.items() if k != 'reference'}
     report.update(summary, frames_decoded=len(video['frames']), fps=video['fps'],
@@ -127,19 +138,21 @@ def run_study(study, out, model, paired, device, size, config):
         frame_metrics = []
         for phase, item in zip(('ED', 'ES'), reference[:2]):
             index = int(item[1])
-            if index >= len(video['frames']) or not video['valid'][index]:
+            in_prefix = 0 <= index < len(video['frames'])
+            report[phase.lower() + '_reference_in_prefix'] = in_prefix
+            candidates = [p[phase.lower() + '_frame'] for p in pairs]
+            if in_prefix and candidates:
+                nearest = min(candidates, key=lambda x: abs(x - index))
+                report[phase.lower() + '_nearest_error_frames'] = int(nearest - index)
+                report[phase.lower() + '_nearest_error_seconds'] = (nearest - index) / video['fps'] if video['fps'] else None
+            if not in_prefix or not video['valid'][index]:
                 continue
             pred, truth = video['masks'][index], item[3].astype(bool)
             inter = int((pred & truth).sum()); ps = int(pred.sum()); ts = int(truth.sum())
             frame_metrics.append({'phase': phase, 'frame': index, 'intersection': inter, 'predicted': ps, 'reference': ts,
                                   'dice': 2 * inter / (ps + ts) if ps + ts else 1.,
                                   'iou': inter / (ps + ts - inter) if ps + ts - inter else 1.})
-            candidates = [p[phase.lower() + '_frame'] for p in pairs]
-            if candidates:
-                nearest = min(candidates, key=lambda x: abs(x - index))
-                report[phase.lower() + '_nearest_error_frames'] = int(nearest - index)
-                report[phase.lower() + '_nearest_error_seconds'] = (nearest - index) / video['fps'] if video['fps'] else None
-        pd.DataFrame(frame_metrics).to_csv(out / 'annotated_frame_metrics.csv', index=False)
+        pd.DataFrame(frame_metrics, columns=FRAME_METRIC_COLUMNS).to_csv(out / 'annotated_frame_metrics.csv', index=False)
         report['annotated_frame_metrics'] = frame_metrics
     invalid_first = bool(pairs and not np.isfinite(pairs[0]['hard_ef']))
     make_overlays = config.get('make_review_video', True) or (invalid_first and config.get('invalid_review_available', False))
@@ -199,13 +212,14 @@ def main(argv=None):
         report['single_frame_provenance'] = checkpoint.get('model_provenance')
         report['paired_checkpoint'] = str(Path(args.paired_checkpoint).resolve()) if paired_checkpoint else None
         report['paired_provenance'] = paired_checkpoint.get('model_provenance') if paired_checkpoint else None
+        report['paired_image_size_status'] = ('matched' if paired_checkpoint.get('image_size') is not None else 'unknown') if paired_checkpoint else None
         report['settings'] = config
         (out / study['study_id'] / 'trace.json').write_text(json.dumps(_clean(report), indent=2, allow_nan=False), encoding='utf-8')
         reports.append(report)
         invalid_reviews += int(report['first_pair_invalid_review_saved'])
         all_pairs.extend([{'study_id': study['study_id'], **pair} for pair in pairs])
     pd.DataFrame(reports).to_csv(out / 'studies.csv', index=False)
-    pd.DataFrame(all_pairs).to_csv(out / 'all_beats.csv', index=False)
+    pd.DataFrame(all_pairs, columns=['study_id', *BEAT_COLUMNS]).to_csv(out / 'all_beats.csv', index=False)
     summary = summarize_cohort(reports, all_pairs, config['task_ef_threshold'], config['soft_ef'])
     annotated = [m for report in reports for m in report.get('annotated_frame_metrics', [])]
     if annotated:
@@ -218,9 +232,10 @@ def main(argv=None):
                                              'per_frame_iou_std': float(np.std([m['iou'] for m in annotated]))}
     summary['annotation_matching'] = {}
     for phase in ('ed', 'es'):
-        eligible = [r for r in reports if r.get('reference_' + phase + '_frame') is not None]
+        referenced = [r for r in reports if r.get('reference_' + phase + '_frame') is not None]
+        eligible = [r for r in referenced if r.get(phase + '_reference_in_prefix')]
         matched = [r for r in eligible if r.get(phase + '_nearest_error_frames') is not None]
-        summary['annotation_matching'][phase] = {'reference_studies': len(eligible), 'detected_studies': len(matched),
+        summary['annotation_matching'][phase] = {'reference_studies': len(referenced), 'reference_in_prefix': len(eligible), 'reference_outside_prefix': len(referenced) - len(eligible), 'detected_studies': len(matched),
             'mean_absolute_error_frames': float(np.mean([abs(r[phase + '_nearest_error_frames']) for r in matched])) if matched else None,
             'mean_absolute_error_seconds': float(np.mean([abs(r[phase + '_nearest_error_seconds']) for r in matched if r.get(phase + '_nearest_error_seconds') is not None])) if any(r.get(phase + '_nearest_error_seconds') is not None for r in matched) else None,
             'rule': 'nearest accepted phase per study; signed frame errors in studies.csv'}
@@ -235,6 +250,7 @@ def main(argv=None):
                    single_frame_provenance=checkpoint.get('model_provenance'),
                    paired_checkpoint=str(Path(args.paired_checkpoint).resolve()) if paired_checkpoint else None,
                    paired_provenance=paired_checkpoint.get('model_provenance') if paired_checkpoint else None,
+                   paired_image_size_status=('matched' if paired_checkpoint.get('image_size') is not None else 'unknown') if paired_checkpoint else None,
                    image_size=size, device=str(device), project_revision=_project_revision())
     (out / 'summary.json').write_text(json.dumps(_clean(summary), indent=2, allow_nan=False), encoding='utf-8')
     print('Video workflow artifacts:', out, 'processed:', len(reports), 'failed:', len(failures))

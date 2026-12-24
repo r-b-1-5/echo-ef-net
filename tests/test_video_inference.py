@@ -8,7 +8,9 @@ import cv2
 import numpy as np
 import torch
 
-from src.video_inference import infer_video, load_paired_checkpoint, load_single_frame_checkpoint, predict_pair
+from src.video_inference import infer_video, load_paired_checkpoint, load_single_frame_checkpoint, predict_pair, _provenance_matches
+from src.models.loader import build_model
+import hashlib
 
 
 class ThresholdModel(torch.nn.Module):
@@ -17,6 +19,22 @@ class ThresholdModel(torch.nn.Module):
 
 
 class VideoInferenceTests(unittest.TestCase):
+    def test_legacy_source_line_endings_and_size(self):
+        device = torch.device('cpu')
+        model, provenance = build_model(device, image_size=32)
+        data = (Path(__file__).resolve().parents[1] / provenance['source']).read_bytes().replace(b'\r\n', b'\n')
+        alternate = dict(provenance, sha256=hashlib.sha256(data.replace(b'\n', b'\r\n')).hexdigest())
+        self.assertTrue(_provenance_matches(alternate, provenance))
+        self.assertFalse(_provenance_matches(dict(alternate, sha256='bad'), provenance))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'paired.pth'
+            torch.save({'model_provenance': alternate, 'model_state_dict': model.state_dict(), 'image_size': 32}, path)
+            restored, _ = load_paired_checkpoint(path, device, 32)
+            masks, _ = predict_pair(restored, np.zeros((32, 32), np.uint8), np.zeros((32, 32), np.uint8), device)
+            self.assertEqual(masks.shape, (2, 32, 32))
+            with self.assertRaisesRegex(ValueError, 'image size'):
+                load_paired_checkpoint(path, device, 64)
+
     def test_video_decodes_prefix_and_batches_with_original_indices(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "video.avi"

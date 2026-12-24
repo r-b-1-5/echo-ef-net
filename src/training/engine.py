@@ -133,6 +133,7 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
             best_val = val_metrics["total"]
             torch.save({
                 "model_provenance": model_source,
+                "image_size": config.image_size,
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),

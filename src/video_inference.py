@@ -1,5 +1,6 @@
 """Checkpoint restoration and batched, independent-frame video inference."""
 from pathlib import Path
+import hashlib
 
 import cv2
 import numpy as np
@@ -10,6 +11,24 @@ from .progress import progress
 from .training.single_frame import build_single_frame_model
 
 
+def _provenance_matches(recorded, actual):
+    """Accept legacy source hashes differing only in LF versus CRLF checkout."""
+    if not isinstance(recorded, dict):
+        return False
+    if {k: v for k, v in recorded.items() if k != 'sha256'} != {k: v for k, v in actual.items() if k != 'sha256'}:
+        # External model paths can differ between training and inference.
+        if actual.get('architecture') != 'milesial_unet' or any(recorded.get(k) != actual.get(k) for k in ('architecture', 'revision')):
+            return False
+    expected = recorded.get('sha256')
+    if expected == actual.get('sha256'):
+        return True
+    source = actual.get('source', '')
+    if source not in ('src/models/unet.py', 'src/models/unet_plus_plus.py', 'src/models/deeplabv3_plus.py'):
+        return False
+    data = (Path(__file__).resolve().parents[1] / source).read_bytes().replace(b'\r\n', b'\n')
+    return expected in {hashlib.sha256(data).hexdigest(), hashlib.sha256(data.replace(b'\n', b'\r\n')).hexdigest()}
+
+
 def load_single_frame_checkpoint(path, device):
     """Restore the trained single-frame model and its recorded grid size."""
     checkpoint = torch.load(path, map_location=device, weights_only=False)
@@ -17,7 +36,7 @@ def load_single_frame_checkpoint(path, device):
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
         raise ValueError("single-frame checkpoint must record a positive image size")
     model, provenance = build_single_frame_model(device, size)
-    if checkpoint.get("model_provenance") != provenance:
+    if not _provenance_matches(checkpoint.get("model_provenance"), provenance):
         raise ValueError("single-frame checkpoint model provenance does not match")
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
@@ -31,10 +50,12 @@ def load_paired_checkpoint(path, device, image_size, model_repo=None):
     if not isinstance(provenance, dict) or not provenance.get("architecture") or provenance.get("contract") == "single_frame":
         raise ValueError("a compatible paired checkpoint with model provenance is required")
     recorded_size = checkpoint.get("image_size")
+    if recorded_size is not None and (not isinstance(recorded_size, int) or isinstance(recorded_size, bool) or recorded_size <= 0):
+        raise ValueError("paired checkpoint image size must be a positive integer")
     if recorded_size is not None and recorded_size != image_size:
         raise ValueError("paired checkpoint image size does not match video grid")
     model, actual = build_model(device, image_size=image_size, architecture=provenance["architecture"], repo_dir=model_repo)
-    if any(provenance.get(key) != actual.get(key) for key in ("architecture", "revision", "sha256")):
+    if not _provenance_matches(provenance, actual):
         raise ValueError("paired checkpoint model provenance does not match selected source")
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()

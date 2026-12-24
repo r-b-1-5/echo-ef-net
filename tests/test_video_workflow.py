@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -9,6 +10,8 @@ import pandas as pd
 import torch
 
 from src.video_workflow import DEFAULTS, run_study
+from src.models.loader import build_model
+from src.video_inference import load_paired_checkpoint
 
 
 class BrightForeground(torch.nn.Module):
@@ -45,6 +48,41 @@ class VideoWorkflowTests(unittest.TestCase):
             self.assertTrue((out / 'pair_000.png').exists())
             self.assertTrue((out / 'review.mp4').exists())
             self.assertEqual(json.loads((out / 'trace.json').read_text())['reference_exclusion_reason'], 'metadata unavailable')
+            paired_model, provenance = build_model(torch.device('cpu'), image_size=64)
+            checkpoint = root / 'paired.pth'
+            torch.save({'model_provenance': provenance, 'image_size': 64,
+                        'model_state_dict': paired_model.state_dict()}, checkpoint)
+            restored, _ = load_paired_checkpoint(checkpoint, torch.device('cpu'), 64)
+            paired_config = {**config, 'ef_source': 'paired', 'make_review_video': False}
+            paired_report, paired_rows = run_study(study, root / 'paired', BrightForeground(), restored,
+                                                   torch.device('cpu'), 64, paired_config)
+            self.assertEqual(len(paired_rows), 2)
+            self.assertEqual(paired_report['ef_source'], 'paired')
+            self.assertEqual(len(pd.read_csv(root / 'paired' / 'beats.csv')), 2)
+            reference = [('ED', 2, np.zeros((64, 64), np.uint8), np.zeros((64, 64), np.uint8)),
+                         ('ES', 20, np.zeros((64, 64), np.uint8), np.zeros((64, 64), np.uint8))]
+            with patch('src.video_workflow.predict_pair', side_effect=ValueError('bad paired output')):
+                failed, failed_rows = run_study({**study, 'reference': reference}, root / 'failed',
+                                                BrightForeground(), restored, torch.device('cpu'), 64, paired_config)
+            self.assertIn('bad paired output', failed_rows[0]['failure_reason'])
+            self.assertTrue(failed['ed_reference_in_prefix'])
+            self.assertFalse(failed['es_reference_in_prefix'])
+            self.assertEqual(failed['ed_nearest_error_frames'], 0)
+
+    def test_empty_tables_have_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'flat.avi'
+            writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), 10, (32, 32))
+            self.assertTrue(writer.isOpened())
+            for _ in range(4):
+                writer.write(np.full((32, 32, 3), 255, np.uint8))
+            writer.release()
+            study = {'study_id': 'flat', 'video': str(path), 'reference': None}
+            config = {**DEFAULTS, 'progress': 'off', 'make_review_video': False}
+            run_study(study, root / 'out', BrightForeground(), None, torch.device('cpu'), 32, config)
+            for name in ('beats.csv', 'candidates.csv'):
+                self.assertTrue(pd.read_csv(root / 'out' / name).empty)
 
 
 if __name__ == '__main__':

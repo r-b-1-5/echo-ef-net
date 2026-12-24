@@ -83,6 +83,8 @@ class PipelineTests(unittest.TestCase):
                                  '--simpson-discs', '10', '--disable-amp'])
             for name in ('best_local_unet_echonet.pth', 'test_predictions.csv', 'run_summary.txt'):
                 self.assertTrue((output / name).is_file(), name)
+            checkpoint = torch.load(output / 'best_local_unet_echonet.pth', map_location='cpu', weights_only=False)
+            self.assertEqual(checkpoint['image_size'], 32)
             with (output / 'test_predictions.csv').open(newline='', encoding='utf-8') as stream:
                 predictions = list(csv.DictReader(stream))
                 self.assertEqual(len(predictions), 2)
