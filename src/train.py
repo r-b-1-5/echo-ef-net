@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, replace
+import json
+
 import torch
 
 from .config import config_from_args
@@ -17,12 +20,60 @@ def run(config):
     if config.training_mode == "single_frame":
         from .training.single_frame import run_single_frame
         return run_single_frame(config)
+    if config.training_mode == "two_stage":
+        return run_two_stage(config)
+    return run_paired(config)
+
+
+def run_two_stage(config):
+    """Train independent scratch models on one cohort, then connect them on video."""
+    from .evaluation.two_stage import evaluate_videos
+    from .training.single_frame import _project_revision, run_single_frame
+
+    output = config.resolved_output_dir
+    device = get_device()
+    prepared = prepare_splits(config)
+    print("Stage 1/2 | Frame segmentation from scratch")
+    frame_config = replace(config, output_dir=str(output / "single_frame"),
+                           training_mode="single_frame", ef_method=None)
+    selector, _ = run_single_frame(frame_config, prepared)
+    print("Stage 2/2 | Paired U-Net from scratch:", config.ef_method)
+    paired_config = replace(config, output_dir=str(output / "paired"))
+    if config.ef_method == "simpson":
+        paired, diagnostics = run_paired(paired_config, prepared)
+    else:
+        from .training.paired_regression import run_regression
+        paired, diagnostics = run_regression(paired_config, prepared, device)
+    del diagnostics  # Release annotated-pair arrays before video inference.
+
+    split = "val" if config.validation_only else "test"
+    metrics = evaluate_videos(prepared[split], selector, paired, device, config)
+    summary = {
+        "training_mode": config.training_mode, "ef_method": config.ef_method,
+        "initialization": "scratch for both U-Nets", "project_revision": _project_revision(),
+        "device": str(device), "config": asdict(config),
+        "usable_studies": {name: len(data["ef"]) for name, data in prepared.items()},
+        "exclusions": {name: data["exclusions"] for name, data in prepared.items()},
+        "annotated_frame_summaries": ["single_frame/run_summary.txt", "paired/run_summary.txt"],
+        "checkpoints": ["single_frame/best_single_frame_local_unet_echonet.pth", "paired/best_local_unet_echonet.pth"],
+        "evaluated_split": "validation" if config.validation_only else "test",
+        "study_rule": config.video_pair_selection,
+        "units": {"ef": "percent", "simpson_volumes": "relative pixel^3", "direct_volumes": "FileList units"},
+        "video": metrics,
+    }
+    (output / "run_summary.txt").write_text(json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8")
+    print("Video predictions on", split, json.dumps(metrics, indent=2))
+    return (selector, paired), metrics
+
+
+def run_paired(config, prepared=None):
     output_dir = config.resolved_output_dir
     seed_everything(config.seed)
     device = get_device()
     print_environment(config, device)
 
-    prepared = prepare_splits(config)
+    if prepared is None:
+        prepared = prepare_splits(config)
     datasets, loaders = build_dataloaders(prepared, config, device)
     train_ds, val_ds, test_ds = datasets
     train_loader, val_loader, test_loader = loaders

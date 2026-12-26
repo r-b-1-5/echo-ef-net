@@ -11,6 +11,10 @@ from .progress import progress
 from .training.single_frame import build_single_frame_model
 
 
+class VideoDecodeError(ValueError):
+    """A video could not be read, independently of model or configuration errors."""
+
+
 def _provenance_matches(recorded, actual):
     """Accept legacy source hashes differing only in LF versus CRLF checkout."""
     if not isinstance(recorded, dict):
@@ -47,7 +51,7 @@ def load_paired_checkpoint(path, device, image_size, model_repo=None):
     """Restore a paired checkpoint; old paired checkpoints do not record grid size."""
     checkpoint = torch.load(path, map_location=device, weights_only=False)
     provenance = checkpoint.get("model_provenance")
-    if not isinstance(provenance, dict) or not provenance.get("architecture") or provenance.get("contract") == "single_frame":
+    if not isinstance(provenance, dict) or not provenance.get("architecture") or provenance.get("contract") in ("single_frame", "paired_regression"):
         raise ValueError("a compatible paired checkpoint with model provenance is required")
     recorded_size = checkpoint.get("image_size")
     if recorded_size is not None and (not isinstance(recorded_size, int) or isinstance(recorded_size, bool) or recorded_size <= 0):
@@ -62,20 +66,38 @@ def load_paired_checkpoint(path, device, image_size, model_repo=None):
     return model, checkpoint
 
 
-@torch.no_grad()
 def predict_pair(model, ed_image, es_image, device):
     """Return paired foreground masks and probabilities, in ED, ES order."""
+    masks, probabilities, _ = predict_pair_outputs(model, ed_image, es_image, device, "simpson")
+    if not np.isfinite(probabilities).all():
+        raise ValueError("paired model produced non-finite probabilities")
+    return masks, probabilities
+
+
+@torch.no_grad()
+def predict_pair_outputs(model, ed_image, es_image, device, ef_method):
+    """One paired forward pass. Keep direct and Simpson validity independent."""
     images = np.asarray([ed_image, es_image])
     if images.ndim != 3 or images.shape[1] != images.shape[2]:
         raise ValueError("paired images must have matching square shapes")
     x = torch.as_tensor(images, device=device, dtype=torch.float32)[None] / 255.0
-    logits = model(x).float()
+    outputs = model(x)
+    direct = None
+    if ef_method == "simpson":
+        logits = outputs
+    else:
+        logits, values = outputs
+        if values.shape != (1, 3):
+            raise ValueError("expected one EF, EDV and ESV triple")
+        direct = values[0].float().cpu().numpy()
+        if ef_method == "direct":
+            return None, None, direct
     if tuple(logits.shape) != (1, 4, *images.shape[1:]):
         raise ValueError("paired model must output four logits on the input grid")
-    probabilities = logits.reshape(1, 2, 2, *images.shape[1:]).softmax(2)[0, :, 1].cpu().numpy()
+    probabilities = logits.float().reshape(1, 2, 2, *images.shape[1:]).softmax(2)[0, :, 1].cpu().numpy()
     if not np.isfinite(probabilities).all():
-        raise ValueError("paired model produced non-finite probabilities")
-    return probabilities >= 0.5, probabilities
+        return np.full_like(probabilities, np.nan), probabilities, direct
+    return probabilities >= 0.5, probabilities, direct
 
 
 def infer_video(path, model, device, image_size, batch_size=16, max_frames=None, progress_mode="auto"):
@@ -89,7 +111,7 @@ def infer_video(path, model, device, image_size, batch_size=16, max_frames=None,
     cap = cv2.VideoCapture(str(Path(path)))
     if not cap.isOpened():
         cap.release()
-        raise ValueError(f"Cannot open video: {path}")
+        raise VideoDecodeError(f"Cannot open video: {path}")
     try:
         fps = float(cap.get(cv2.CAP_PROP_FPS))
         fps = fps if np.isfinite(fps) and fps > 0 else None
@@ -103,14 +125,14 @@ def infer_video(path, model, device, image_size, batch_size=16, max_frames=None,
             if frame.ndim == 3:
                 frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             if frame.ndim != 2:
-                raise ValueError(f"Invalid frame at index {len(frames)}")
+                raise VideoDecodeError(f"Invalid frame at index {len(frames)}")
             if frame.shape != (image_size, image_size):
                 frame = cv2.resize(frame, (image_size, image_size), interpolation=cv2.INTER_AREA)
             frames.append(frame.astype(np.uint8))
     finally:
         cap.release()
     if not frames:
-        raise ValueError("Video contains no decodable frames")
+        raise VideoDecodeError("Video contains no decodable frames")
     frames = np.stack(frames)
     probabilities = []
     model.eval()

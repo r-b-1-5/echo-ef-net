@@ -7,6 +7,9 @@ import torch
 
 from ..progress import progress
 
+DIRECT_COLUMNS = ["EF_direct_pct", "EDV_direct", "ESV_direct"]
+
+
 def simpson_volume_from_binary_mask(mask, n_discs=20):
     """Hard-mask single-view Simpson volume: (volume_px3, long_axis_px, disc widths)."""
     if n_discs <= 0:
@@ -54,10 +57,15 @@ def simpson_volume_from_binary_mask(mask, n_discs=20):
 def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="test", progress_mode="auto"):
     model.eval()
     all_images, all_masks, all_probs = [], [], []
+    all_direct = []
     all_clinical_ef, all_soft_ef, all_soft_edv, all_soft_esv = [], [], [], []
     for images, masks, clinical_ef in progress(loader, progress_mode, desc=split_name.capitalize(), leave=False):
         images = images.to(device, dtype=torch.float32)
-        logits = model(images).float()
+        output = model(images)
+        if isinstance(output, tuple):
+            output, direct = output
+            all_direct.append(direct.cpu().numpy())
+        logits = output.float()
         batch_size, _, height, width = logits.shape
         logits_pair = logits.view(batch_size, 2, 2, height, width)
         foreground = torch.softmax(logits_pair, dim=2)[:, :, 1]
@@ -105,6 +113,7 @@ def predict_split(model, loader, dataset_obj, device, n_discs=20, split_name="te
     hard_ef_np = np.asarray(hard_ef, dtype=np.float32)
     # Keep invalid hard-mask EF values explicit; do not hide them in the availability count.
     return {
+        **({"direct": np.concatenate(all_direct)} if all_direct else {}),
         "images": images_np,
         "masks_true": masks_np,
         "masks_pred": predicted_masks,

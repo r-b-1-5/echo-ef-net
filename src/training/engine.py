@@ -13,6 +13,35 @@ from .early_stopping import EarlyStopping
 from ..progress import progress
 
 
+def paired_objective(output, masks, targets, config):
+    """Return scalar losses and the EF estimate used by the epoch diagnostics."""
+    if isinstance(output, tuple):
+        logits, direct = output
+        if targets.shape != direct.shape or direct.ndim != 2 or direct.shape[1] != 3:
+            raise ValueError("Expected aligned EF, EDV, ESV targets and predictions")
+        clinical_ef = targets[:, 0]
+        mae = (direct.float() - targets).abs().mean(dim=0)
+        losses = {"direct_loss": mae.mean() / 100.0, "direct_ef_mae_pp": mae[0],
+                  "direct_edv_mae": mae[1], "direct_esv_mae": mae[2]}
+        if logits is None:
+            losses["total"] = losses["direct_loss"]
+            return losses, direct[:, 0], clinical_ef
+    else:
+        logits, clinical_ef, losses = output, targets, {}
+    simpson = combined_objective(
+        logits.float(), masks, clinical_ef,
+        ef_loss_weight=config.ef_loss_weight, n_discs=config.simpson_discs,
+    )
+    losses.update({key: simpson[key] for key in ("total", "ce", "dice_loss", "dice", "ef_mae_pct")})
+    if "direct_loss" in losses:
+        losses["total"] = losses["total"] + config.direct_loss_weight * losses["direct_loss"]
+    return losses, simpson["ef_pred_soft"], clinical_ef
+
+
+def _metrics_line(metrics):
+    return " | ".join(f"{key}={value:.4f}" for key, value in metrics.items())
+
+
 def run_one_epoch(
     model,
     loader,
@@ -28,22 +57,18 @@ def run_one_epoch(
     all_ef_pred, all_ef_true = [], []
     context = torch.enable_grad() if training else torch.no_grad()
     with context:
-        for batch_idx, (images, masks, clinical_ef) in enumerate(progress(loader, config.progress, desc="Train" if training else "Validation", leave=False), start=1):
+        for batch_idx, (images, masks, targets) in enumerate(progress(loader, config.progress, desc="Train" if training else "Validation", leave=False), start=1):
             images = images.to(device, dtype=torch.float32, non_blocking=True)
             masks = masks.to(device, dtype=torch.long, non_blocking=True)
-            clinical_ef = clinical_ef.to(device, dtype=torch.float32, non_blocking=True)
+            targets = targets.to(device, dtype=torch.float32, non_blocking=True)
 
             if training:
                 optimizer.zero_grad(set_to_none=True)
 
             with torch.cuda.amp.autocast(enabled=config.use_amp):
-                logits = model(images)
+                output = model(images)
             # Geometry/loss calculations remain float32 for stable eigendecomposition/grid sampling.
-            losses = combined_objective(
-                logits.float(), masks, clinical_ef,
-                ef_loss_weight=config.ef_loss_weight,
-                n_discs=config.simpson_discs,
-            )
+            losses, predicted_ef, clinical_ef = paired_objective(output, masks, targets, config)
 
             if training:
                 scaler.scale(losses["total"]).backward()
@@ -53,19 +78,14 @@ def run_one_epoch(
                 scaler.update()
 
             batch_size_now = images.size(0)
-            for key in ["total", "ce", "dice_loss", "dice", "ef_mae_pct"]:
-                sums[key] += float(losses[key].detach().item()) * batch_size_now
+            for key, value in losses.items():
+                sums[key] += value.detach().item() * batch_size_now
             n_samples += batch_size_now
-            all_ef_pred.extend(losses["ef_pred_soft"].detach().cpu().numpy().tolist())
+            all_ef_pred.extend(predicted_ef.detach().cpu().numpy().tolist())
             all_ef_true.extend(clinical_ef.detach().cpu().numpy().tolist())
 
             if training and batch_idx % 100 == 0:
-                print(
-                    f"    batch {batch_idx:4d}/{len(loader):4d} | "
-                    f"total={losses['total'].item():.4f} | CE={losses['ce'].item():.4f} | "
-                    f"DiceLoss={losses['dice_loss'].item():.4f} | "
-                    f"EF-MAE={losses['ef_mae_pct'].item():.2f} pp"
-                )
+                print(f"    batch {batch_idx:4d}/{len(loader):4d} | {_metrics_line(losses)}")
 
     return (
         {key: value / max(n_samples, 1) for key, value in sums.items()},
@@ -82,14 +102,7 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
         optimizer, mode="min", factor=0.5, patience=3
     )
     scaler = torch.cuda.amp.GradScaler(enabled=config.use_amp)
-    history = {
-        "train_total": [], "val_total": [],
-        "train_ce": [], "val_ce": [],
-        "train_dice_loss": [], "val_dice_loss": [],
-        "train_dice": [], "val_dice": [],
-        "train_ef_mae": [], "val_ef_mae": [],
-        "lr": [],
-    }
+    history = {"lr": []}
     best_val = float("inf")
     early_stopping = EarlyStopping(config.early_stopping, config.early_stopping_patience)
     best_checkpoint = config.resolved_output_dir / f"best_{config.architecture}_echonet.pth"
@@ -100,7 +113,7 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
     print(f"  Epochs        : {config.epochs}")
     print(f"  Batch size    : {config.batch_size}")
     print(f"  Learning rate : {config.learning_rate}")
-    print("  Loss          : CrossEntropy + SoftDice + EF_MAE/100")
+    print("  EF method     :", model_source.get("ef_method", "simpson"))
 
     for epoch in range(1, config.epochs + 1):
         train_metrics, _, _ = run_one_epoch(
@@ -113,29 +126,22 @@ def train_model(model, train_loader, val_loader, device, config, model_source):
         scheduler.step(val_metrics["total"])
         current_lr = optimizer.param_groups[0]["lr"]
 
-        for key in ["total", "ce", "dice_loss", "dice", "ef_mae_pct"]:
+        for key in train_metrics:
             history_key = "ef_mae" if key == "ef_mae_pct" else key
-            history[f"train_{history_key}"].append(train_metrics[key])
-            history[f"val_{history_key}"].append(val_metrics[key])
+            history.setdefault(f"train_{history_key}", []).append(train_metrics[key])
+            history.setdefault(f"val_{history_key}", []).append(val_metrics[key])
         history["lr"].append(current_lr)
 
         print(f"\nEpoch {epoch:02d}/{config.epochs}")
-        print(
-            f"  TRAIN | total {train_metrics['total']:.4f} | CE {train_metrics['ce']:.4f} | "
-            f"DiceLoss {train_metrics['dice_loss']:.4f} | Dice {train_metrics['dice']:.4f} | "
-            f"EF-MAE {train_metrics['ef_mae_pct']:.2f} percentage points"
-        )
-        print(
-            f"  VAL   | total {val_metrics['total']:.4f} | CE {val_metrics['ce']:.4f} | "
-            f"DiceLoss {val_metrics['dice_loss']:.4f} | Dice {val_metrics['dice']:.4f} | "
-            f"EF-MAE {val_metrics['ef_mae_pct']:.2f} percentage points"
-        )
+        print("  TRAIN |", _metrics_line(train_metrics))
+        print("  VAL   |", _metrics_line(val_metrics))
         print(f"  Learning rate: {current_lr:.2e}")
 
         if val_metrics["total"] < best_val:
             best_val = val_metrics["total"]
             torch.save({
                 "model_provenance": model_source,
+                "initialization": "scratch",
                 "image_size": config.image_size,
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),

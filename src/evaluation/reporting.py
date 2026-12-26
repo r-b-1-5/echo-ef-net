@@ -25,7 +25,7 @@ from sklearn.metrics import (
 
 from ..utils import save_pipeline_flowchart
 
-from .prediction import predict_split
+from .prediction import DIRECT_COLUMNS, predict_split
 from .plots import save_training_plots, save_reference_simpson_demo
 
 
@@ -114,6 +114,8 @@ def evaluate_test_split(model, test_loader, test_ds, device, config):
     # Save row-level test results for reproducibility.
     results_table = test_results["meta"].copy()
     results_table["EF_clinical_pct"] = clinical
+    if "direct" in test_results:
+        results_table[DIRECT_COLUMNS] = test_results["direct"]
     results_table["EF_soft_simpson_pct"] = soft_pred
     results_table["EDV_soft_pixel3"] = test_results["soft_edv_px3"]
     results_table["ESV_soft_pixel3"] = test_results["soft_esv_px3"]

@@ -1,0 +1,5 @@
+# Two-stage video pair choices — 2026-12-26
+
+Added configurable first-pair, across-pair mean, and annotation-assisted closest-pair study estimates to the two-stage video evaluation. The closest rule and missing-value handling are documented in [methodology](../../../methodology.md#video-evaluation). The study prediction table retains all three estimates for comparison; `all_beats.csv` records accepted ED/ES pairs and first/closest flags. Notebook 01 exposes the selection and video frame limits. Checkpoint retention remains controlled by `KEEP_MODEL_FILES`.
+
+Verification: six focused `test_two_stage.py` tests passed on synthetic data, including a shared-entry-point pilot, selection modes, closest-reference availability and pair listing. Notebook code cells compiled; `git diff --check` passed. The run used local CPU dependencies, with no EchoNet-Dynamic or hosted Kaggle execution. Full-video memory use, real-video detection and annotation-assisted comparisons remain unverified on real data.

@@ -84,6 +84,12 @@ def prepare_splits(config) -> Dict[str, dict]:
     ef_col = find_column(filelist_df, ["EF", "EjectionFraction", "Ejection_Fraction"], required=False)
     edv_col = find_column(filelist_df, ["EDV", "EndDiastolicVolume"], required=False)
     esv_col = find_column(filelist_df, ["ESV", "EndSystolicVolume"], required=False)
+    regression = config.training_mode == "two_stage" and config.ef_method in ("direct", "both")
+    if regression:
+        if edv_col is None or esv_col is None:
+            raise ValueError("direct and both require EDV and ESV in FileList.csv. Use --ef-method simpson for EF-only data.")
+        for col in (edv_col, esv_col):
+            filelist_df[col] = pd.to_numeric(filelist_df[col], errors="coerce")
     trace_file_col = find_column(traces_df, ["FileName", "filename"])
     trace_frame_col = find_column(traces_df, ["Frame", "frame"])
     trace_columns = {
@@ -238,6 +244,10 @@ def prepare_splits(config) -> Dict[str, dict]:
         print(f"\nPreparing {split_name.upper()} split ({len(rows):,} requested studies)...")
         for row_idx, (_, row) in enumerate(progress(rows.iterrows(), config.progress, total=len(rows), desc=f"Prepare {split_name}", leave=False), start=1):
             key = row["_key"]
+            if regression and not (np.isfinite(row[edv_col]) and row[edv_col] > 0
+                                   and np.isfinite(row[esv_col]) and row[esv_col] >= 0):
+                skip_reasons[split_name]["invalid_volume_labels"] += 1
+                continue
             result, reason = prepare_study(key, row, video_map, trace_groups.get(key, []), config.image_size, ef_col, edv_col, esv_col)
             if reason:
                 skip_reasons[split_name][reason] += 1
@@ -263,6 +273,11 @@ def prepare_splits(config) -> Dict[str, dict]:
                 "ES_mask_area_px": int(es[0]),
                 "long_axis_ED_px_from_trace": long_axis_ed,
             })
+            if config.training_mode == "two_stage":
+                meta = prepared[split_name]["meta"][-1]
+                meta["video_path"] = str(video_map[key])
+                if regression:
+                    meta.update(EDV_clinical=float(row[edv_col]), ESV_clinical=float(row[esv_col]))
             if row_idx % 500 == 0 or row_idx == len(rows):
                 print(
                     f"  Processed {row_idx:,}/{len(rows):,} rows | "
@@ -277,6 +292,8 @@ def prepare_splits(config) -> Dict[str, dict]:
     print("\nPreprocessing summary by official split:")
     for split_name in active_splits:
         reasons = skip_reasons[split_name]
+        if config.training_mode == "two_stage":
+            prepared[split_name]["exclusions"] = dict(reasons)
         print(f"  {split_name}: selected={len(selected_rows[split_name])}, usable={len(prepared[split_name]['ef'])}, skipped={sum(reasons.values())}")
         for reason, count in sorted(reasons.items()):
             print(f"    {reason}: {count}")

@@ -8,6 +8,7 @@ import random
 import subprocess
 from pathlib import Path
 
+import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -48,6 +49,54 @@ class SingleFrameDataset(Dataset):
             image = image[:, ::-1].copy()
             mask = mask[:, ::-1].copy()
         return torch.from_numpy(image[None]), torch.from_numpy(mask)
+
+
+
+class TimingFrameDataset(SingleFrameDataset):
+    """Annotated frames plus nearby video frames from the same official split."""
+
+    def __init__(self, split_data, image_size, window, augment=False):
+        super().__init__(split_data, augment=False)
+        self.studies = split_data["meta"].reset_index(drop=True)
+        self.image_size, self.window, self.clip_augment = image_size, window, augment
+
+    def __getitem__(self, index):
+        from ..data.sources import read_gray_frame
+        image, mask = super().__getitem__(index)
+        study_index, phase = divmod(index, 2)
+        study = self.studies.iloc[study_index]
+        center = int(study[("ED_frame", "ES_frame")[phase]])
+        other = int(study[("ES_frame", "ED_frame")[phase]])
+        cap = cv2.VideoCapture(str(study["video_path"]))
+        neighbors, status = [], []
+        for target in (center - self.window, center + self.window):
+            # Do not enforce an extremum across the opposite annotated phase.
+            if target < 0:
+                frame, code = None, 1  # outside video
+            elif min(center, target) <= other <= max(center, target):
+                frame, code = None, 2  # opposite phase intervenes
+            else:
+                frame = read_gray_frame(cap, target, self.image_size) if cap.isOpened() else None
+                code = 0 if frame is not None else 3  # unavailable / decode failure
+            neighbors.append(torch.from_numpy(frame.astype(np.float32) / 255.0).unsqueeze(0)
+                             if frame is not None else torch.zeros_like(image))
+            status.append(code)
+        cap.release()
+        neighbors = torch.stack(neighbors)
+        if self.clip_augment and random.random() < 0.5:
+            image, mask, neighbors = image.flip(-1), mask.flip(-1), neighbors.flip(-1)
+        return image, mask, neighbors, torch.tensor(status), phase
+
+
+def timing_extremum_loss(center_logits, neighbor_logits, status, phase, margin=0.01):
+    """Hinge loss on normalized soft LV area, computed only for decoded neighbors."""
+    centers = center_logits.float().softmax(1)[:, 1].mean(dim=(1, 2))
+    valid = status == 0
+    if not valid.any():
+        return centers.sum() * 0
+    areas = neighbor_logits.float().softmax(1)[:, 1].mean(dim=(1, 2))
+    direction = (1 - 2 * phase.float()).unsqueeze(1).expand_as(status)[valid]
+    return F.relu(margin - direction * (centers.unsqueeze(1).expand_as(status)[valid] - areas)).mean()
 
 
 def single_frame_loss(logits, masks):
@@ -133,16 +182,30 @@ def initialize_from_paired_checkpoint(model, path, image_size):
 def _epoch(model, loader, device, config, optimizer=None, scaler=None):
     training = optimizer is not None
     model.train(training)
-    sums = np.zeros(3)
+    sums = np.zeros(4 if config.timing_supervision else 3)
+    status_counts = np.zeros(4, dtype=int)
     count = 0
     with torch.set_grad_enabled(training):
-        for images, masks in progress(loader, config.progress, desc="Train frames" if training else "Validation frames", leave=False):
+        for batch in progress(loader, config.progress, desc="Train frames" if training else "Validation frames", leave=False):
+            images, masks = batch[:2]
             images, masks = images.to(device), masks.to(device)
             if training:
                 optimizer.zero_grad(set_to_none=True)
             with torch.cuda.amp.autocast(enabled=config.use_amp):
                 logits = model(images)
             loss, ce, dice = single_frame_loss(logits.float(), masks)
+            if config.timing_supervision:
+                neighbors, status, phase = batch[2:]
+                for code in range(4):
+                    status_counts[code] += int((status == code).sum())
+                status, phase = status.to(device), phase.to(device)
+                if (status == 0).any():
+                    with torch.cuda.amp.autocast(enabled=config.use_amp):
+                        neighbor_logits = model(neighbors.to(device)[status == 0])
+                    timing_loss = timing_extremum_loss(logits, neighbor_logits, status, phase)
+                else:
+                    timing_loss = logits.sum() * 0
+                loss = loss + config.timing_loss_weight * timing_loss
             if not torch.isfinite(loss):
                 raise RuntimeError("Non-finite single-frame segmentation loss")
             if training:
@@ -152,10 +215,18 @@ def _epoch(model, loader, device, config, optimizer=None, scaler=None):
                 scaler.step(optimizer)
                 scaler.update()
             n = len(images)
-            sums += n * np.asarray([loss.item(), ce.item(), dice.item()])
+            values = [loss.item(), ce.item(), dice.item()]
+            if config.timing_supervision:
+                values.append(timing_loss.item())
+            sums += n * np.asarray(values)
             count += n
     if not count:
         raise ValueError("No single-frame examples available")
+    if config.timing_supervision:
+        loader.dataset.timing_counts = dict(zip(("usable", "negative_index", "opposite_phase", "unavailable_or_decode"), map(int, status_counts)))
+        print("Timing neighbors:", loader.dataset.timing_counts)
+        if not status_counts[0]:
+            raise ValueError("No usable timing neighbors in split")
     return sums / count
 
 
@@ -206,10 +277,18 @@ def _plots(model, eval_ds, device, history, config, output):
     fig, ax = plt.subplots()
     ax.plot(history["train_loss"], label="train")
     ax.plot(history["val_loss"], label="validation")
-    ax.set(xlabel="Epoch (zero-based)", ylabel="CE + soft Dice loss", title="Single-frame training")
+    ax.set(xlabel="Epoch (zero-based)", ylabel="Training objective", title="Single-frame training")
     ax.legend()
     fig.savefig(output / "training_curves.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
+    if config.timing_supervision:
+        fig, ax = plt.subplots()
+        ax.plot(history["train_timing"], label="train")
+        ax.plot(history["val_timing"], label="validation")
+        ax.set(xlabel="Epoch (zero-based)", ylabel="Timing surrogate loss", title="Local area ranking")
+        ax.legend()
+        fig.savefig(output / "timing_curves.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
     model.eval()
     for index in range(min(config.max_plot_examples, len(eval_ds))):
         image, mask = eval_ds[index]
@@ -228,7 +307,7 @@ def _plots(model, eval_ds, device, history, config, output):
         plt.close(fig)
 
 
-def run_single_frame(config):
+def run_single_frame(config, prepared=None):
     from .early_stopping import EarlyStopping
     output = config.resolved_output_dir
     seed_everything(config.seed)
@@ -238,12 +317,17 @@ def run_single_frame(config):
     initialization = (initialize_from_paired_checkpoint(model, config.paired_init_checkpoint, config.image_size)
                       if config.paired_init_checkpoint else "scratch")
     print("Initialization:", initialization)
-    prepared = prepare_splits(config)
+    if prepared is None:
+        prepared = prepare_splits(config)
     if config.plots == "on" and config.max_plot_examples > 0:
         save_training_pair_example(EchoNetPairs(prepared["train"]), output)
     names = ["train", "val"] + ([] if config.validation_only else ["test"])
     datasets = {name: SingleFrameDataset(prepared[name], augment=(name == "train")) for name in names}
-    loaders = {name: DataLoader(datasets[name], batch_size=config.batch_size, shuffle=(name == "train"),
+    training_datasets = dict(datasets)
+    if config.timing_supervision:
+        for name in ("train", "val"):
+            training_datasets[name] = TimingFrameDataset(prepared[name], config.image_size, config.timing_window_frames, augment=(name == "train"))
+    loaders = {name: DataLoader(training_datasets[name], batch_size=config.batch_size, shuffle=(name == "train"),
                                num_workers=config.num_workers, pin_memory=(device.type == "cuda")) for name in names}
     for name in names:
         print(f"{name}: {len(prepared[name]['ef'])} usable studies, {len(datasets[name])} frames")
@@ -251,6 +335,8 @@ def run_single_frame(config):
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=3)
     scaler = torch.cuda.amp.GradScaler(enabled=config.use_amp)
     history = {"train_loss": [], "val_loss": [], "train_ce": [], "val_ce": [], "train_dice": [], "val_dice": [], "lr": []}
+    if config.timing_supervision:
+        history.update(train_timing=[], val_timing=[], train_timing_coverage=[], val_timing_coverage=[])
     best = float("inf")
     early_stopping = EarlyStopping(config.early_stopping, config.early_stopping_patience)
     checkpoint_path = output / "best_single_frame_local_unet_echonet.pth"
@@ -258,10 +344,14 @@ def run_single_frame(config):
     for epoch in range(1, config.epochs + 1):
         train = _epoch(model, loaders["train"], device, config, optimizer, scaler)
         val = _epoch(model, loaders["val"], device, config)
+        if config.timing_supervision:
+            history["train_timing_coverage"].append(loaders["train"].dataset.timing_counts)
+            history["val_timing_coverage"].append(loaders["val"].dataset.timing_counts)
+            print(f"Timing loss: train={train[3]:.4f}, val={val[3]:.4f}")
         should_stop = early_stopping.update(val[0])
         scheduler.step(val[0])
         for name, values in (("train", train), ("val", val)):
-            for metric, value in zip(("loss", "ce", "dice"), values):
+            for metric, value in zip(("loss", "ce", "dice", "timing"), values):
                 history[f"{name}_{metric}"].append(float(value))
         history["lr"].append(optimizer.param_groups[0]["lr"])
         print(f"Epoch {epoch}/{config.epochs}: train loss={train[0]:.4f}, val loss={val[0]:.4f}, val soft Dice={val[2]:.4f}")
@@ -278,12 +368,15 @@ def run_single_frame(config):
     torch.save(model.state_dict(), output / "best_single_frame_local_unet_echonet_state_dict.pth")
     split = "validation" if config.validation_only else "test"
     key = "val" if config.validation_only else "test"
-    metrics = _evaluate(model, datasets[key], loaders[key], device, config, split, output)
+    evaluation_loader = DataLoader(datasets[key], batch_size=config.batch_size, shuffle=False,
+                                   num_workers=config.num_workers, pin_memory=(device.type == "cuda"))
+    metrics = _evaluate(model, datasets[key], evaluation_loader, device, config, split, output)
     _plots(model, datasets[key], device, history, config, output)
     summary = {"training_mode": "single_frame", "initialization": initialization, "model_provenance": provenance,
                "project_revision": revision, "config": asdict(config), "checkpoint": str(checkpoint_path),
                "best_validation_loss": best, "usable_studies": {name: len(prepared[name]["ef"]) for name in names},
                "usable_frames": {name: len(datasets[name]) for name in names}, "evaluated_split": split,
+               "timing_history": ({key: value for key, value in history.items() if "timing" in key} if config.timing_supervision else None),
                "segmentation_metrics": metrics, "note": "Validation evaluation also selects the checkpoint." if config.validation_only else "Test evaluation after validation checkpoint selection."}
     (output / "run_summary.txt").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))

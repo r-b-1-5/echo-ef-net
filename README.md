@@ -1,13 +1,10 @@
 # EchoNet-Dynamic: Left Ventricular Segmentation and Ejection Fraction Estimation
 
-A project to estimate left-ventricular ejection fraction (EF) from **EchoNet-Dynamic** echocardiograms using two methods.
-
-1. **Segmentation-based EF.** Segment paired end-diastolic (ED) and end-systolic (ES) frames and estimate EF with a single-view Simpson approximation. U-Net, U-Net++, DeepLabV3+, and an nnU-Net-derived network are available.
-2. **Spatiotemporal EF.** Explore convolutional spatial features with an LSTM or bidirectional LSTM (BiLSTM) for temporal analysis. The model and input design are open.
+Train two U-Nets from scratch on **EchoNet-Dynamic**. The first segments the left ventricle in video frames. Its area curve identifies end-diastolic (ED) and end-systolic (ES) frames. The second processes each selected pair to estimate ejection fraction (EF), end-diastolic volume (EDV) and end-systolic volume (ESV).
 
 > **Research use only.** This implementation is an experimental reproduction of a notebook workflow. It is not a clinically validated tool and must not be used for diagnosis or treatment decisions.
 
-See [methodology.md](methodology.md) for the methods and limitations. The run commands below exercise the implemented segmentation workflow.
+Start with the [two-stage pilot](#two-stage-pilot) or [Kaggle notebook](notebooks/01_kaggle_training.ipynb). Standalone segmentation runs remain available. See [methodology.md](methodology.md) for the assumptions and limitations.
 
 ## Dataset
 
@@ -29,7 +26,7 @@ Required CSV information (column matching is case-insensitive; aliases are in `s
 | File | Required information |
 |---|---|
 | `FileList.csv` | Study/video filename and official split (`train`, `val`/`validation`, or `test`) |
-| `FileList.csv` | EF, or both EDV and ESV so EF can be derived |
+| `FileList.csv` | EDV and ESV for direct or joint training. EF can be derived when absent. Simpson-only training also accepts EF alone. |
 | `VolumeTracings.csv` | Study/video filename, frame index, and tracing coordinates `X1`, `Y1`, `X2`, `Y2` |
 
 ### Dataset discovery
@@ -91,7 +88,39 @@ The default is the local U-Net. Select `--architecture milesial_unet --model-rep
 
 ## Run with Python
 
-Ensure the EchoNet-Dynamic dataset is in the expected layout, then run:
+### Two-stage pilot
+
+```bash
+python -m src.train --config configs/two_stage_kaggle_smoke.json --data-root /path/to/echonet-dynamic --output-dir ./two_stage_pilot
+```
+
+This trains each network for one epoch on up to 16 training and 8 validation studies. Video evaluation uses at most 120 frames per validation study. A short run can produce zero accepted pairs. Check coverage and failure reasons before interpreting the estimates.
+
+| CLI `--ef-method` or notebook `EF_METHOD` | Paired U-Net outputs |
+|---|---|
+| `both` (pilot default) | Shared decoder with the two outputs below |
+| `simpson` | ED/ES masks for hard and soft Simpson EF and volumes in relative pixel³ |
+| `direct` | Direct EF in percent and EDV/ESV in FileList units |
+
+Both stages train on annotated frames. The top-level `validation_predictions.csv` reports the selected study estimate and side-by-side `first_`, `closest_` and `mean_` estimates. `all_beats.csv` lists every accepted ED/ES pair and its estimates by study, with flags for the first and closest pairs. See `run_summary.txt` for coverage and errors, and `examples/` for bounded visual checks. The `single_frame/` and `paired/` folders contain separate best checkpoints, training curves and annotated-frame diagnostics.
+
+Use `configs/two_stage_full.json` only for an intentional full experiment. It trains from scratch for up to 50 epochs per network and evaluates the test videos without a frame cap. For the [two-stage method](methodology.md#two-stage-video-pipeline), only synthetic CPU pilots have been checked.
+
+To replay a trusted run on a video without labels, retain both checkpoints and the root summary. The saved frame cap still applies.
+
+```python
+import torch
+from src.evaluation.two_stage import load_pipeline, predict_video
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+selector, paired, config = load_pipeline("./two_stage_pilot", device)
+info, beats = predict_video("study.avi", selector, paired, device, config)
+print(info, beats[:1])
+```
+
+### Standalone paired training
+
+The CLI retains paired training as its default when no training mode or preset is supplied.
 
 ```bash
 python -m src.train --config configs/full.yaml
@@ -117,7 +146,7 @@ This smoke run checks the pipeline; it is not a performance benchmark.
 
 ### Train a single-frame U-Net
 
-The independent-frame workflow trains a local U-Net on the selected annotated ED and ES frames. It starts from scratch by default; optionally initialize it from a compatible paired local U-Net checkpoint with `--paired-init-checkpoint /path/to/best_local_unet_echonet.pth`. Paired training remains the default. For a bounded validation-only run:
+The independent-frame workflow trains a local U-Net on the selected annotated ED and ES frames. Optional timing supervision encourages local area extrema at the annotated phases; enable it with `--timing-supervision` or `TIMING_SUPERVISION = True` in notebook 01. This experimental surrogate does not directly optimize the beat detector. See [methodology](methodology.md#single-frame-training). It starts from scratch by default; optionally initialize it from a compatible paired local U-Net checkpoint with `--paired-init-checkpoint /path/to/best_local_unet_echonet.pth`. Paired training remains the default. For a bounded validation-only run:
 
 ```bash
 python -m src.train --config configs/single_frame_kaggle_smoke.yaml --data-root /path/to/echonet-dynamic --output-dir ./single_frame_pilot
@@ -127,20 +156,24 @@ Use `configs/single_frame_full.yaml` for a full run, or `--training-mode single_
 
 ## Run on Kaggle
 
-Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb) in a Kaggle Notebook, attach the EchoNet-Dynamic dataset, and select a GPU. Set the input path, exact dataset version, and a Git commit containing this notebook and its supporting files in the settings cell. Set `TRAINING_MODE = "single_frame"` for the independent-frame presets; the default is `"paired"`. To fine-tune from a prior paired run, attach its output and set `PAIRED_INIT_CHECKPOINT` to its full checkpoint file, for example `/kaggle/input/YOUR_PAIRED_OUTPUT/echo_ef_full_01/best_local_unet_echonet.pth`. Leave it `None` for scratch training. Smoke and full runs initialize independently from that file. The notebook clones the repository when needed; cloning and installing dependencies require internet. Alternatively, provide an existing clean Git checkout at the selected commit and disable installation if its dependencies are already available. A fresh clone contains only committed and pushed changes.
+Open [`notebooks/01_kaggle_training.ipynb`](notebooks/01_kaggle_training.ipynb), attach the dataset and select a GPU. Set the input path, exact dataset version and a Git commit containing the notebook and supporting code. Remote cloning requires a pushed commit and internet. Alternatively provide a clean checkout at that revision and disable installation if dependencies are available.
 
-Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` in the notebook's experiment settings cell to change training, model, and diagnostic parameters in Kaggle. The dictionaries override their selected YAML presets; remove a key to inherit it from the preset. Run that cell again after edits and check the printed resolved settings. Generated YAML files are kept in `/kaggle/working` outside the clean checkout. Dataset and output paths are set separately in the checkout cell; `None` split limits mean all rows in that split.
+Leave `TRAINING_MODE = "two_stage"`, `EF_METHOD = "both"` and `RUN_FULL = False` for the pilot. Both networks start from scratch. The standalone modes are `paired` and `single_frame`. Only standalone `single_frame` accepts an optional `PAIRED_INIT_CHECKPOINT` pointing to a compatible full paired segmentation checkpoint.
 
-The bounded default uses `configs/kaggle_smoke.yaml` for paired mode or `configs/single_frame_kaggle_smoke.yaml` for single-frame mode, checks metadata and splits, and invokes `python -m src.train`. It saves the dataset version, revision, settings, log, model source, usable counts, checkpoint, predictions and summary under the chosen `/kaggle/working` output directory. Use a fresh directory for each attempt; increase `train_limit` or `val_limit` in the notebook if a split has no usable records.
+In two-stage mode, set `VIDEO_PAIR_SELECTION` to `"first"`, `"mean"`, or `"closest"`. The last option uses labeled frames and is an annotation-assisted comparison, not label-free inference. Set `SMOKE_MAX_VIDEO_FRAMES = None` to process the whole decodable video in the pilot; the full-run default is already `None`. Full-video inference retains decoded frames and probabilities in memory.
+
+Run the cells in order. Edit `SMOKE_OVERRIDES` and `FULL_OVERRIDES` to override the selected preset. Rerun the cell and check the printed settings. Generated YAML files are kept in `/kaggle/working` outside the checkout. A split limit of `None` selects all rows.
+
+The wrapper checks metadata and splits and invokes `python -m src.train` once per experiment. Use a fresh output directory for each attempt. Retain the dataset version, revision, settings, logs, model sources, usable counts, checkpoints, predictions and summaries.
 
 Set `KEEP_MODEL_FILES = False` in the notebook to remove the checkpoint and state dictionary after a successful smoke or full run. Results, logs and provenance remain; the summary can still mention the removed checkpoint path. Keep model files if you intend to reuse the model for inference. The wrapper also exposes this choice as `--discard-model-files`.
 
-The bounded default trains and evaluates on the official training and validation splits only; it does not decode or evaluate test studies. The validation set also selects the checkpoint, so these metrics are development diagnostics, not independent performance estimates. Set `RUN_FULL = True` for the optional full experiment with `configs/full.yaml` or `configs/single_frame_full.yaml`, according to the selected mode, and a separate output directory; that run evaluates the official test split. The wrapper enforces these split policies regardless of preset. Save the notebook version with outputs and retain both directories. Hosted runs are documented in [results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24).
+The wrapper excludes test videos from the pilot. Validation selects checkpoints, so its metrics are development diagnostics. Setting `RUN_FULL = True` starts a separate experiment that evaluates the official test split. [Earlier hosted results](docs/results.md#kaggle-paired-frame-held-out-tests--2026-12-24) cover standalone paired models.
 
 The bounded wrapper can also be run directly:
 
 ```bash
-python -m scripts.kaggle_smoke --data-root /path/to/echonet --dataset-version "dataset slug and exact version" --output-dir /path/to/new/output
+python -m scripts.kaggle_smoke --config configs/two_stage_kaggle_smoke.json --data-root /path/to/echonet --dataset-version "dataset slug and exact version" --output-dir /path/to/new/output
 ```
 
 ### Trace one study
@@ -203,7 +236,7 @@ for settings, artifacts, and limitations. The [Kaggle run record](docs/results.m
 
 ## Outputs
 
-The output directory contains the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt`, training curves, and diagnostic plots. Some plots require sufficient valid predictions or both target classes. Use a fresh output directory for each run. Zero and negative EF estimates are not excluded solely for their sign. The evaluated split's summary reports ESV ≥ EDV counts for soft and hard masks, including comparable and unavailable counts; see the [evaluation method](methodology.md#training-and-evaluation).
+Each training stage saves the best checkpoint and state dictionary, `test_predictions.csv` (or `validation_predictions.csv` for a validation-only run), `run_summary.txt` and optional plots. Use a fresh output directory for each run. Zero and negative EF estimates are retained. See the [two-stage pilot](#two-stage-pilot) for video outputs and the [evaluation method](methodology.md#training-and-evaluation) for segmentation metrics.
 
 ## Results
 
@@ -218,4 +251,4 @@ See [results by method](docs/results.md) for the historical U-Net baseline, curr
 
 Please follow the EchoNet-Dynamic dataset's own access and use conditions when obtaining or sharing the data. The dataset is not bundled in this repository.
 
-Model choices are `local_unet` (default), `milesial_unet`, `unet_plus_plus`, `deeplabv3_plus`, and `nnunet_2d`. Set `architecture` in a YAML preset or use `--architecture`. In the Kaggle notebook, set `architecture` to `deeplabv3_plus` in `SMOKE_OVERRIDES` and, if using the full run, `FULL_OVERRIDES`. U-Net++ is a compact local implementation without deep supervision. DeepLabV3+ uses a compact local encoder and is trained from scratch. The nnU-Net option uses the upstream dynamic network architecture with fixed settings, not the self-configuring nnU-Net framework; see [methodology](methodology.md#network-input-and-output).
+Standalone paired model choices are `local_unet` (default), `milesial_unet`, `unet_plus_plus`, `deeplabv3_plus`, and `nnunet_2d`. Use `--architecture` or set `TRAINING_MODE = "paired"` and edit `architecture` in the notebook overrides. See [methodology](methodology.md#network-input-and-output).

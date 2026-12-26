@@ -14,6 +14,25 @@ from src.data import find_column, locate_dataset_root, normalize_stem
 from src.config import config_from_args, load_config_settings
 
 
+def required_artifacts(config):
+    """Return results and model files relative to the run directory."""
+    predictions = "validation_predictions.csv" if config.validation_only else "test_predictions.csv"
+    results = [predictions, "run_summary.txt"]
+    two_stage = config.training_mode == "two_stage"
+    if two_stage:
+        results.append("all_beats.csv")
+    stages = ("single_frame", "paired") if two_stage else (config.training_mode,)
+    models = []
+    for mode in stages:
+        prefix = f"{mode}/" if two_stage else ""
+        if two_stage:
+            results.extend([prefix + predictions, prefix + "run_summary.txt"])
+        tag = "single_frame_" if mode == "single_frame" else ""
+        stem = f"{prefix}best_{tag}{config.architecture}_echonet"
+        models.extend([stem + ".pth", stem + "_state_dict.pth"])
+    return results, models
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", required=True)
@@ -25,6 +44,13 @@ def main():
                         help="Remove model files after successful evaluation and artifact checks")
     args = parser.parse_args()
     root, filelist, traces = locate_dataset_root(args.data_root)
+    output = Path(args.output_dir)
+    config_path = Path(args.config).resolve()
+    settings = load_config_settings(config_path)
+    command = [sys.executable, "-m", "src.train", "--config", str(config_path),
+               "--data-root", str(root), "--output-dir", str(output)]
+    command.append("--validation-only" if args.run_kind == "smoke" else "--no-validation-only")
+    resolved = config_from_args(command[3:])
     files = pd.read_csv(filelist)
     trace_data = pd.read_csv(traces)
     file_col = find_column(files, ["FileName", "filename", "video", "video_name"])
@@ -32,6 +58,8 @@ def main():
     ef = find_column(files, ["EF", "EjectionFraction", "Ejection_Fraction"], required=False)
     edv = find_column(files, ["EDV", "EndDiastolicVolume"], required=False)
     esv = find_column(files, ["ESV", "EndSystolicVolume"], required=False)
+    if resolved.training_mode == "two_stage" and resolved.ef_method in ("direct", "both") and (edv is None or esv is None):
+        raise ValueError("Direct volume training needs EDV and ESV in FileList.csv. Use ef_method=simpson for EF-only data.")
     if ef is None and (edv is None or esv is None):
         raise ValueError("FileList.csv needs EF or both EDV and ESV")
     trace_file = find_column(trace_data, ["FileName", "filename"])
@@ -60,7 +88,6 @@ def main():
         if not any(counts.get(name, 0) for name in aliases):
             raise RuntimeError(f"No matched rows for split aliases {sorted(aliases)}")
 
-    output = Path(args.output_dir)
     if output.exists() and any(output.iterdir()):
         raise RuntimeError(f"Output directory must be empty to avoid stale artifacts: {output}")
     output.mkdir(parents=True, exist_ok=True)
@@ -68,12 +95,6 @@ def main():
     status = subprocess.run(["git", "status", "--porcelain"], text=True, capture_output=True)
     if revision.returncode or status.returncode or status.stdout.strip():
         raise RuntimeError("Use a clean Git checkout so the exact code revision can be recorded")
-    config_path = Path(args.config).resolve()
-    settings = load_config_settings(config_path)
-    command = [sys.executable, "-m", "src.train", "--config", str(config_path),
-               "--data-root", str(root), "--output-dir", str(output)]
-    command.append("--validation-only" if args.run_kind == "smoke" else "--no-validation-only")
-    resolved = config_from_args(command[3:])
     provenance = {"run_kind": args.run_kind, "dataset_version": args.dataset_version, "dataset_root": str(root),
                   "code_revision": revision.stdout.strip(), "command": command, "settings": settings,
                   "resolved_settings": asdict(resolved),
@@ -92,20 +113,13 @@ def main():
         result = process.wait()
     if result:
         raise RuntimeError(f"Training failed with exit code {result}; see {log_path}")
-    checkpoint_prefix = (f"best_single_frame_{resolved.architecture}_echonet"
-                         if resolved.training_mode == "single_frame"
-                         else f"best_{resolved.architecture}_echonet")
-    required = [f"{checkpoint_prefix}.pth",
-                "validation_predictions.csv" if args.run_kind == "smoke" else "test_predictions.csv",
-                "run_summary.txt"]
-    required.append(f"{checkpoint_prefix}_state_dict.pth")
-    for name in required:
+    required, model_files = required_artifacts(resolved)
+    for name in required + model_files:
         path = output / name
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty required artifact: {path}")
     provenance["run_summary"] = (output / "run_summary.txt").read_text(encoding="utf-8")
     provenance["artifact_directory"] = str(output.resolve())
-    model_files = [f"{checkpoint_prefix}.pth", f"{checkpoint_prefix}_state_dict.pth"]
     provenance["model_files_retained"] = not args.discard_model_files
     provenance["model_files"] = model_files
     if args.discard_model_files:

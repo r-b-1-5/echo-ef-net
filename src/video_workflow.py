@@ -3,14 +3,13 @@ import argparse
 import json
 from pathlib import Path
 
-import cv2
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
 import yaml
 
 from .beat_selection import select_beats
+from .evaluation.video_plots import save_video_review
 from .evaluation.video_ef import evaluate_pair, summarize_cohort, summarize_study
 from .video_inference import (infer_video, load_paired_checkpoint,
                               load_single_frame_checkpoint, predict_pair)
@@ -42,55 +41,6 @@ def _clean(value):
     if isinstance(value, (np.bool_,)):
         return bool(value)
     return value
-
-
-def _overlay(frame, mask, reference=None):
-    canvas = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-    for data, color in ((mask, (0, 0, 255)), (reference, (0, 255, 0))):
-        if data is not None:
-            contours, _ = cv2.findContours(np.asarray(data, dtype=np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cv2.drawContours(canvas, contours, -1, color, 1)
-    return canvas
-
-
-def _review(out, video, selection, pair_rows, reference, make_video, pair_masks, make_overlays):
-    frames, masks, fps = video['frames'], video['masks'], video['fps']
-    ref_masks = {int(item[1]): item[3] for item in reference[:2]} if reference else {}
-    markers = {}
-    for pair in pair_rows:
-        for phase in ('ed', 'es'):
-            markers.setdefault(pair[phase + '_frame'], []).append(phase.upper())
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(video['indices'], video['areas'], alpha=.5, label='raw area')
-    ax.plot(video['indices'], selection['smoothed_areas'], label='smoothed area')
-    for frame, phases in markers.items():
-        ax.axvline(frame, color='tab:blue' if 'ED' in phases else 'tab:orange', alpha=.5)
-    for frame in ref_masks:
-        ax.axvline(frame, color='green', linestyle='--', alpha=.5)
-    ax.set(xlabel='Frame index', ylabel='LV mask area (pixels)', title='Predicted area; green dashed = annotated')
-    ax.legend(); fig.tight_layout(); fig.savefig(out / 'area_curve.png', dpi=140); plt.close(fig)
-    for i, pair in enumerate(pair_rows if make_overlays else []):
-        fig, axes = plt.subplots(1, 2, figsize=(8, 4))
-        for ax, phase in zip(axes, ('ed', 'es')):
-            index = pair[phase + '_frame']
-            selected_mask = pair_masks[i][0 if phase == 'ed' else 1]
-            ax.imshow(cv2.cvtColor(_overlay(frames[index], selected_mask, ref_masks.get(index)), cv2.COLOR_BGR2RGB))
-            ax.set_title(f"{phase.upper()} {index}; red: EF model, green: reference")
-            ax.axis('off')
-        fig.tight_layout(); fig.savefig(out / f'pair_{i:03d}.png', dpi=120); plt.close(fig)
-    if make_video and fps:
-        size = frames.shape[1]
-        writer = cv2.VideoWriter(str(out / 'review.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), fps, (size, size))
-        if not writer.isOpened():
-            raise RuntimeError('Cannot create review video with mp4v codec')
-        try:
-            for i, frame in enumerate(frames):
-                image = _overlay(frame, masks[i], ref_masks.get(i))
-                text = f"{i} {'/'.join(markers.get(i, []))}"
-                cv2.putText(image, text, (3, 13), cv2.FONT_HERSHEY_SIMPLEX, .35, (0, 255, 255), 1)
-                writer.write(image)
-        finally:
-            writer.release()
 
 
 def run_study(study, out, model, paired, device, size, config):
@@ -156,7 +106,8 @@ def run_study(study, out, model, paired, device, size, config):
         report['annotated_frame_metrics'] = frame_metrics
     invalid_first = bool(pairs and not np.isfinite(pairs[0]['hard_ef']))
     make_overlays = config.get('make_review_video', True) or (invalid_first and config.get('invalid_review_available', False))
-    _review(out, video, selection, pairs, reference, config.get('make_review_video', True), pair_masks, make_overlays)
+    ref_masks = {int(item[1]): item[3] for item in reference[:2]} if reference else {}
+    save_video_review(out, video, selection, pairs, ref_masks, config.get('make_review_video', True), pair_masks, make_overlays)
     report['first_pair_invalid_review_saved'] = bool(invalid_first and make_overlays)
     (out / 'trace.json').write_text(json.dumps(_clean(report), indent=2, allow_nan=False), encoding='utf-8')
     return report, pairs

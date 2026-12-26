@@ -97,7 +97,8 @@ def get_ef_label(row, ef_col, edv_col, esv_col) -> float:
         edv = pd.to_numeric(pd.Series([row[edv_col]]), errors="coerce").iloc[0]
         esv = pd.to_numeric(pd.Series([row[esv_col]]), errors="coerce").iloc[0]
         if pd.notna(edv) and pd.notna(esv) and edv > 0:
-            ef = 100.0 * (edv - esv) / edv
+            # Already a percentage, even when the difference is under one point.
+            return float(100.0 * (edv - esv) / edv)
     if pd.isna(ef):
         return np.nan
     # Some mirrors may store EF as a fraction rather than a percentage.

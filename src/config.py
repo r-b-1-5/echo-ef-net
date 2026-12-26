@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional
 
 import torch
+
+from .beat_selection import BeatSettings
+
+BEAT_FIELDS = tuple(field.name for field in fields(BeatSettings))
 
 
 @dataclass
@@ -26,6 +31,18 @@ class RunConfig:
     max_plot_examples: int = 5
     architecture: str = "local_unet"
     training_mode: str = "paired"
+    ef_method: Optional[str] = None
+    direct_loss_weight: float = 1.0
+    max_video_frames: Optional[int] = None
+    video_pair_selection: str = "first"
+    timing_supervision: bool = False
+    timing_window_frames: int = 3
+    timing_loss_weight: float = 1.0
+    smoothing_seconds: float = BeatSettings.smoothing_seconds
+    min_separation_seconds: float = BeatSettings.min_separation_seconds
+    min_prominence: float = BeatSettings.min_prominence
+    min_ed_es_seconds: float = BeatSettings.min_ed_es_seconds
+    max_ed_es_seconds: float = BeatSettings.max_ed_es_seconds
     model_repo: Optional[str] = None
     paired_init_checkpoint: Optional[str] = None
     seed: int = 42
@@ -43,6 +60,8 @@ class RunConfig:
     task_ef_threshold: float = 50.0
 
     def __post_init__(self) -> None:
+        if self.ef_method is None:
+            self.ef_method = "both" if self.training_mode == "two_stage" else "simpson"
         if self.use_amp is None:
             self.use_amp = torch.cuda.is_available()
         if self.output_dir is None:
@@ -55,10 +74,29 @@ class RunConfig:
         self.validate()
 
     def validate(self) -> None:
-        if self.training_mode not in ("paired", "single_frame"):
-            raise ValueError("training_mode must be paired or single_frame")
-        if self.training_mode == "single_frame" and (self.architecture != "local_unet" or self.model_repo is not None):
-            raise ValueError("single_frame training requires local_unet and no model_repo")
+        if self.training_mode not in ("paired", "single_frame", "two_stage"):
+            raise ValueError("training_mode must be paired, single_frame or two_stage")
+        if self.training_mode != "paired" and (self.architecture != "local_unet" or self.model_repo is not None):
+            raise ValueError(f"{self.training_mode} training requires local_unet and no model_repo")
+        if self.ef_method not in ("simpson", "direct", "both"):
+            raise ValueError("ef_method must be simpson, direct or both")
+        if self.training_mode != "two_stage" and self.ef_method != "simpson":
+            raise ValueError("direct and both require two_stage training")
+        if not math.isfinite(self.direct_loss_weight) or self.direct_loss_weight <= 0:
+            raise ValueError("direct_loss_weight must be finite and positive")
+        if self.video_pair_selection not in ("first", "mean", "closest"):
+            raise ValueError("video_pair_selection must be first, mean or closest")
+        if self.max_video_frames is not None and self.max_video_frames <= 0:
+            raise ValueError("max_video_frames must be positive or None")
+        if not isinstance(self.timing_supervision, bool):
+            raise ValueError("timing_supervision must be boolean")
+        if self.timing_supervision and self.training_mode == "paired":
+            raise ValueError("timing_supervision requires single_frame or two_stage")
+        if isinstance(self.timing_window_frames, bool) or not isinstance(self.timing_window_frames, int) or self.timing_window_frames < 1:
+            raise ValueError("timing_window_frames must be a positive integer")
+        if not math.isfinite(self.timing_loss_weight) or self.timing_loss_weight <= 0:
+            raise ValueError("timing_loss_weight must be finite and positive")
+        self.beat_settings.validate()
         if self.paired_init_checkpoint is not None and self.training_mode != "single_frame":
             raise ValueError("paired_init_checkpoint requires single_frame training")
         if self.progress not in ("auto", "on", "off") or self.plots not in ("on", "off") or self.max_plot_examples < 0:
@@ -85,6 +123,10 @@ class RunConfig:
             raise ValueError("num_workers must be >= 0")
         if self.simpson_discs <= 0:
             raise ValueError("simpson_discs must be positive")
+
+    @property
+    def beat_settings(self) -> BeatSettings:
+        return BeatSettings(**{key: getattr(self, key) for key in BEAT_FIELDS})
 
     @property
     def resolved_output_dir(self) -> Path:
@@ -117,7 +159,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--plots", choices=("on", "off"), default="on")
     parser.add_argument("--max-plot-examples", type=int, default=5)
     parser.add_argument("--architecture", choices=("local_unet", "milesial_unet", "unet_plus_plus", "nnunet_2d", "deeplabv3_plus"), default="local_unet")
-    parser.add_argument("--training-mode", choices=("paired", "single_frame"), default="paired", help="Choose paired ED/ES or independent single-frame segmentation training.")
+    parser.add_argument("--training-mode", choices=("paired", "single_frame", "two_stage"), default="paired",
+                        help="Train a paired model, a frame segmenter, or both from scratch with video evaluation.")
+    parser.add_argument("--ef-method", choices=("simpson", "direct", "both"),
+                        help="Two-stage paired outputs. Default both requires EDV and ESV in FileList.")
+    parser.add_argument("--direct-loss-weight", type=float, default=1.0,
+                        help="Weight of the regression objective when ef_method is both.")
+    parser.add_argument("--max-video-frames", type=int, help="Decode this many frames per evaluation video (default all).")
+    parser.add_argument("--video-pair-selection", choices=("first", "mean", "closest"), default="first",
+                        help="Video study estimate: first pair, mean across pairs, or pair closest to annotated phases.")
+    parser.add_argument("--timing-supervision", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--timing-window-frames", type=int, default=3)
+    parser.add_argument("--timing-loss-weight", type=float, default=1.0)
+    for name in BEAT_FIELDS:
+        parser.add_argument("--" + name.replace("_", "-"), type=float, default=getattr(BeatSettings, name))
     parser.add_argument("--model-repo", help="Clean Git checkout for milesial_unet")
     parser.add_argument("--paired-init-checkpoint", help="Paired local U-Net checkpoint to initialize single-frame training; omit for scratch training")
     parser.add_argument("--seed", type=int, default=42)
@@ -192,6 +247,14 @@ def config_from_args(args: Optional[list[str]] = None) -> RunConfig:
         max_plot_examples=parsed.max_plot_examples,
         architecture=parsed.architecture,
         training_mode=parsed.training_mode,
+        ef_method=parsed.ef_method,
+        direct_loss_weight=parsed.direct_loss_weight,
+        max_video_frames=parsed.max_video_frames,
+        video_pair_selection=parsed.video_pair_selection,
+        timing_supervision=parsed.timing_supervision,
+        timing_window_frames=parsed.timing_window_frames,
+        timing_loss_weight=parsed.timing_loss_weight,
+        **{key: getattr(parsed, key) for key in BEAT_FIELDS},
         model_repo=parsed.model_repo,
         paired_init_checkpoint=parsed.paired_init_checkpoint,
         seed=parsed.seed,
